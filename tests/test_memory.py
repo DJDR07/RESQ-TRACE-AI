@@ -389,3 +389,43 @@ def test_sqlite_persisted_records_appear_on_geo_map_after_restart(tmp_path: Path
         geo_data = c2.get("/api/geo/evidence?district=kendrapara&include_demo=false").get_json()
         assert geo_data["user_records_count"] == 1
         assert geo_data["items"][0]["title"] == "Persisted across restart"
+
+
+def test_memory_pagination_and_indexed_nearby_query(client) -> None:
+    test_client, app, _ = client
+
+    for i in range(5):
+        resp = test_client.post(
+            "/api/memory/records",
+            json={
+                "district_id": "kendrapara",
+                "latitude": 20.5000 + i * 0.0002,
+                "longitude": 86.4200,
+                "evidence_category": "flood_observations",
+                "title": f"Paginated obs {i}",
+                "timestamp": f"2026-12-01T0{i}:00:00Z",
+                "source": "Pagination Tester",
+            },
+        )
+        assert resp.status_code == 201
+
+    page1 = test_client.get("/api/memory/records?page=1&per_page=2&sort=asc").get_json()
+    assert len(page1["records"]) == 2
+    assert page1["records"][0]["title"] == "Paginated obs 0"
+    assert page1["stats"]["total_records"] == 5
+    assert page1["pagination"]["total_pages"] == 3
+    assert page1["pagination"]["has_next"] is True
+    assert page1["pagination"]["has_prev"] is False
+
+    page3 = test_client.get("/api/memory/records?page=3&per_page=2&sort=asc").get_json()
+    assert len(page3["records"]) == 1
+    assert page3["pagination"]["has_next"] is False
+    assert page3["pagination"]["has_prev"] is True
+
+    assert test_client.get("/api/memory/records?page=0").status_code == 400
+    assert test_client.get("/api/memory/records?per_page=500").status_code == 400
+    assert test_client.get("/api/memory/records?page=abc").status_code == 400
+
+    store = app.extensions["memory_store"]
+    nearby = store.list_nearby_records("kendrapara", 20.5000, 86.4200, proximity_meters=50.0)
+    assert len(nearby) >= 2

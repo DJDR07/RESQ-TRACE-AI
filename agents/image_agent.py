@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -60,13 +61,15 @@ def run_image_analysis_agent(
     previous_max = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = max_pixels
     try:
-        size_bytes = file_path.stat().st_size
-        with Image.open(file_path) as probe:
+        raw_bytes = file_path.read_bytes()
+        size_bytes = len(raw_bytes)
+        with Image.open(BytesIO(raw_bytes)) as probe:
             fmt = (probe.format or "").upper()
             probe.verify()
-        with Image.open(file_path) as img:
+        with Image.open(BytesIO(raw_bytes)) as img:
             img.load()
-            oriented = ImageOps.exif_transpose(img)
+            orientation = img.getexif().get(274, 1)
+            oriented = ImageOps.exif_transpose(img) if orientation != 1 else img
             analysis = analyze_pil_image(oriented, image_format=fmt, size_bytes=size_bytes)
     except (Image.DecompressionBombError, UnidentifiedImageError, OSError, SyntaxError, ValueError):
         return {

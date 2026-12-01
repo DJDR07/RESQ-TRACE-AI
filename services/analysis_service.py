@@ -8,6 +8,7 @@ disaster or object detection.
 from __future__ import annotations
 
 import colorsys
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -137,7 +138,8 @@ def analyze_pil_image(
     size_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Compute measurable signal properties from an open Pillow Image."""
-    oriented = ImageOps.exif_transpose(img)
+    orientation = img.getexif().get(274, 1)
+    oriented = ImageOps.exif_transpose(img) if orientation != 1 else img
     width, height = oriented.size
     if width <= 0 or height <= 0:
         raise ImageAnalysisError("Image must have positive dimensions.", status_code=400)
@@ -147,9 +149,11 @@ def analyze_pil_image(
     aspect_ratio = round(width / height, 2)
     megapixels = round((width * height) / 1_000_000.0, 3)
 
-    rgb_img = oriented.convert("RGB")
-    work_rgb = rgb_img.copy()
-    work_rgb.thumbnail((_ANALYSIS_MAX_DIMENSION, _ANALYSIS_MAX_DIMENSION), Image.Resampling.BILINEAR)
+    # Downscale before color conversion to avoid allocating multi-megapixel RGB buffers.
+    work = oriented.copy()
+    if width > _ANALYSIS_MAX_DIMENSION or height > _ANALYSIS_MAX_DIMENSION:
+        work.thumbnail((_ANALYSIS_MAX_DIMENSION, _ANALYSIS_MAX_DIMENSION), Image.Resampling.BILINEAR)
+    work_rgb = work if work.mode == "RGB" else work.convert("RGB")
     gray = work_rgb.convert("L")
 
     gray_stat = ImageStat.Stat(gray)
@@ -172,7 +176,7 @@ def analyze_pil_image(
         else 0.0
     )
 
-    dominant_colors = _extract_dominant_colors(rgb_img)
+    dominant_colors = _extract_dominant_colors(work_rgb)
 
     return {
         "analysis_type": "pixel_signal_metrics",
@@ -278,8 +282,9 @@ def analyze_staged_image(
     previous_max_pixels = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = max_pixels
     try:
-        size_bytes = file_path.stat().st_size
-        with Image.open(file_path) as probe:
+        raw_bytes = file_path.read_bytes()
+        size_bytes = len(raw_bytes)
+        with Image.open(BytesIO(raw_bytes)) as probe:
             detected_format = (probe.format or "").upper()
             probe.verify()
 
@@ -289,7 +294,7 @@ def analyze_staged_image(
                 status_code=400,
             )
 
-        with Image.open(file_path) as img:
+        with Image.open(BytesIO(raw_bytes)) as img:
             img.load()
             result = analyze_pil_image(
                 img=img,

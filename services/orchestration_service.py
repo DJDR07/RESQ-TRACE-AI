@@ -67,6 +67,7 @@ def run_multi_agent_assessment(
         upload_dir=upload_dir,
         proximity_meters=proximity_meters,
     )
+    shared_nearby_records = geo_out.pop("_nearby_records_cache", None)
 
     image_out, _ = _timed_call(
         run_image_analysis_agent,
@@ -82,6 +83,8 @@ def run_multi_agent_assessment(
         upload_dir=upload_dir,
         proximity_meters=proximity_meters,
         max_pixels=max_pixels,
+        nearby_records=shared_nearby_records,
+        precomputed_image_metrics=image_out.get("measurements"),
     )
 
     try:

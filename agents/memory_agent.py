@@ -19,27 +19,22 @@ def run_disaster_memory_agent(
     upload_dir: str | Path,
     proximity_meters: float = 500.0,
     max_pixels: int = 25_000_000,
+    nearby_records: list[dict[str, Any]] | None = None,
+    precomputed_image_metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare current observation with prior nearby observations in SQLite Disaster Memory."""
-    district_records = memory_store.list_records(
-        district_id=record["district_id"],
-        sort_order="asc",
-        proximity_meters=proximity_meters,
-        upload_dir=upload_dir,
-    )["records"]
-
-    lat = float(record["latitude"])
-    lon = float(record["longitude"])
-
-    nearby_history: list[dict[str, Any]] = []
-    for other in district_records:
-        if other["id"] == record["id"]:
-            continue
-        dist = haversine_distance_meters(lat, lon, float(other["latitude"]), float(other["longitude"]))
-        if dist <= proximity_meters:
-            item = dict(other)
-            item["distance_meters"] = dist
-            nearby_history.append(item)
+    if nearby_records is not None:
+        nearby_history = list(nearby_records)
+    else:
+        nearby_history = memory_store.list_nearby_records(
+            district_id=record["district_id"],
+            latitude=float(record["latitude"]),
+            longitude=float(record["longitude"]),
+            proximity_meters=proximity_meters,
+            exclude_id=record["id"],
+            upload_dir=upload_dir,
+        )
+    nearby_history.sort(key=lambda item: item["timestamp"])
 
     prior_observations = [
         item for item in nearby_history if item["timestamp"] <= record["timestamp"]
@@ -84,6 +79,9 @@ def run_disaster_memory_agent(
                     upload_dir=upload_dir,
                     proximity_meters=proximity_meters,
                     max_pixels=max_pixels,
+                    record_a_override=reference_prior,
+                    record_b_override=record,
+                    precomputed_metrics_b=precomputed_image_metrics,
                 )
                 if image_comparison["similarity"]["comparable"]:
                     measured_changes.append(

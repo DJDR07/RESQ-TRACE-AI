@@ -4,16 +4,23 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import secrets
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from PIL import Image, ImageChops, ImageOps, ImageStat, UnidentifiedImageError
 
 from services.analysis_service import analyze_pil_image
-from services.image_service import SAFE_STORED_FILENAME_RE, resolve_safe_upload_path
+from services.image_service import (
+    SAFE_STORED_FILENAME_RE,
+    ensure_upload_dir,
+    resolve_safe_upload_path,
+)
 from services.location_service import (
     LocationValidationError,
     normalize_timestamp,
@@ -80,11 +87,11 @@ class DisasterMemoryStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
         try:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(str(self.db_path), timeout=5.0)
             conn.row_factory = sqlite3.Row
             return conn
@@ -94,9 +101,25 @@ class DisasterMemoryStore:
                 status_code=500,
             ) from exc
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """Context manager that always commits/rolls back AND closes the SQLite connection."""
+        conn = self._connect()
+        try:
+            yield conn
+            conn.commit()
+        except sqlite3.Error:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def _init_schema(self) -> None:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                conn.execute("PRAGMA temp_store=MEMORY")
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS evidence_records (
@@ -122,6 +145,14 @@ class DisasterMemoryStore:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_evidence_timestamp ON evidence_records (timestamp)"
                 )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_evidence_district_cat_ts "
+                    "ON evidence_records (district_id, evidence_category, timestamp DESC)"
+                )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_evidence_coords "
+                    "ON evidence_records (district_id, latitude, longitude)"
+                )
                 existing_cols = {
                     row["name"]
                     for row in conn.execute("PRAGMA table_info(evidence_records)").fetchall()
@@ -146,7 +177,10 @@ class DisasterMemoryStore:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_agent_runs_created ON agent_runs (created_at)"
                 )
-                conn.commit()
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_agent_runs_record_created "
+                    "ON agent_runs (record_id, created_at DESC)"
+                )
         except sqlite3.Error as exc:
             raise MemoryServiceError(
                 "Failed to initialize Disaster Memory database.",
@@ -156,25 +190,27 @@ class DisasterMemoryStore:
     def check_health(self) -> bool:
         """Verify SQLite database connectivity and schema availability."""
         try:
-            with self._connect() as conn:
-                conn.execute("SELECT COUNT(*) FROM evidence_records").fetchone()
+            with self._connection() as conn:
+                conn.execute("SELECT 1 FROM evidence_records LIMIT 1").fetchone()
             return True
         except (sqlite3.Error, MemoryServiceError):
             return False
 
-    def _row_to_dict(self, row: sqlite3.Row, upload_dir: str | Path | None = None) -> dict[str, Any]:
+    def _row_to_dict(
+        self,
+        row: sqlite3.Row,
+        upload_base_dir: Path | None = None,
+    ) -> dict[str, Any]:
         stored_filename = row["stored_filename"]
         image_available = False
         preview_url = None
-        if stored_filename and upload_dir is not None:
-            try:
-                resolve_safe_upload_path(upload_dir, stored_filename)
+        if stored_filename and upload_base_dir is not None and SAFE_STORED_FILENAME_RE.fullmatch(stored_filename):
+            candidate = (upload_base_dir / stored_filename).resolve()
+            if candidate.is_relative_to(upload_base_dir) and candidate.is_file():
                 image_available = True
                 preview_url = f"/api/uploads/{stored_filename}"
-            except (ValueError, FileNotFoundError):
-                image_available = False
-                preview_url = None
 
+        keys = row.keys()
         return {
             "id": row["id"],
             "district_id": row["district_id"],
@@ -193,8 +229,8 @@ class DisasterMemoryStore:
             "stored_filename": stored_filename,
             "image_available": image_available,
             "preview_url": preview_url,
-            "verifier_note": row["verifier_note"] if "verifier_note" in row.keys() else None,
-            "verified_at": row["verified_at"] if "verified_at" in row.keys() else None,
+            "verifier_note": row["verifier_note"] if "verifier_note" in keys else None,
+            "verified_at": row["verified_at"] if "verified_at" in keys else None,
             "created_at": row["created_at"],
         }
 
@@ -261,7 +297,7 @@ class DisasterMemoryStore:
         verification_status = "unverified"
 
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 conn.execute(
                     """
                     INSERT INTO evidence_records (
@@ -286,18 +322,41 @@ class DisasterMemoryStore:
                         created_at,
                     ),
                 )
-                conn.commit()
-                row = conn.execute(
-                    "SELECT * FROM evidence_records WHERE id = ?",
-                    (record_id,),
-                ).fetchone()
         except sqlite3.Error as exc:
             raise MemoryServiceError(
                 "Failed to persist evidence record to database.",
                 status_code=500,
             ) from exc
 
-        return self._row_to_dict(row, upload_dir=upload_dir)
+        image_available = False
+        preview_url = None
+        if staged_image and upload_dir is not None:
+            base_dir = ensure_upload_dir(upload_dir)
+            candidate = (base_dir / staged_image).resolve()
+            if candidate.is_relative_to(base_dir) and candidate.is_file():
+                image_available = True
+                preview_url = f"/api/uploads/{staged_image}"
+
+        return {
+            "id": record_id,
+            "district_id": district_id,
+            "district_name": ODISHA_DISTRICTS[district_id]["name"],
+            "latitude": lat,
+            "longitude": lon,
+            "evidence_category": category,
+            "title": title,
+            "description": description,
+            "location_label": location_label,
+            "timestamp": timestamp,
+            "source": source,
+            "verification_status": verification_status,
+            "stored_filename": staged_image,
+            "image_available": image_available,
+            "preview_url": preview_url,
+            "verifier_note": None,
+            "verified_at": None,
+            "created_at": created_at,
+        }
 
     def get_record(
         self,
@@ -309,7 +368,7 @@ class DisasterMemoryStore:
             raise MemoryServiceError("Invalid evidence record ID.", status_code=400)
         clean_id = record_id.strip()
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 row = conn.execute(
                     "SELECT * FROM evidence_records WHERE id = ?",
                     (clean_id,),
@@ -319,7 +378,8 @@ class DisasterMemoryStore:
 
         if row is None:
             raise MemoryServiceError("Evidence record not found.", status_code=404)
-        return self._row_to_dict(row, upload_dir=upload_dir)
+        base_dir = ensure_upload_dir(upload_dir) if upload_dir is not None else None
+        return self._row_to_dict(row, upload_base_dir=base_dir)
 
     def list_records(
         self,
@@ -328,8 +388,10 @@ class DisasterMemoryStore:
         sort_order: str = "desc",
         proximity_meters: Any = 500.0,
         upload_dir: str | Path | None = None,
+        page: int = 1,
+        per_page: int | None = None,
     ) -> dict[str, Any]:
-        """Query timeline records, proximity location clusters, and aggregate stats."""
+        """Query timeline records (with optional pagination), proximity clusters, and SQL stats."""
         clauses: list[str] = []
         params: list[Any] = []
 
@@ -347,38 +409,79 @@ class DisasterMemoryStore:
             clauses.append("evidence_category = ?")
             params.append(cat_key)
 
+        if page < 1:
+            raise MemoryServiceError("Page number must be >= 1.", status_code=400)
+        if per_page is not None and (per_page < 1 or per_page > 200):
+            raise MemoryServiceError("per_page must be between 1 and 200.", status_code=400)
+
         order_sql = "ASC" if str(sort_order).strip().lower() == "asc" else "DESC"
         prox_m = _validate_proximity_meters(proximity_meters)
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        query = f"SELECT * FROM evidence_records {where_sql} ORDER BY timestamp {order_sql}, created_at {order_sql}"
+        base_dir = ensure_upload_dir(upload_dir) if upload_dir is not None else None
 
         try:
-            with self._connect() as conn:
-                rows = conn.execute(query, params).fetchall()
+            with self._connection() as conn:
+                agg = conn.execute(
+                    f"""
+                    SELECT
+                        COUNT(*) AS total_count,
+                        COALESCE(SUM(CASE WHEN verification_status = 'verified' THEN 1 ELSE 0 END), 0) AS verified_count
+                    FROM evidence_records {where_sql}
+                    """,
+                    params,
+                ).fetchone()
+                total_records = int(agg["total_count"])
+                verified_count = int(agg["verified_count"])
+                unverified_count = total_records - verified_count
+
+                daily_rows = conn.execute(
+                    f"""
+                    SELECT substr(timestamp, 1, 10) AS obs_day, COUNT(*) AS cnt
+                    FROM evidence_records {where_sql}
+                    GROUP BY obs_day
+                    ORDER BY obs_day ASC
+                    """,
+                    params,
+                ).fetchall()
+
+                if per_page is not None:
+                    offset = (page - 1) * per_page
+                    rows = conn.execute(
+                        f"SELECT * FROM evidence_records {where_sql} "
+                        f"ORDER BY timestamp {order_sql}, created_at {order_sql} LIMIT ? OFFSET ?",
+                        [*params, per_page, offset],
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        f"SELECT * FROM evidence_records {where_sql} "
+                        f"ORDER BY timestamp {order_sql}, created_at {order_sql}",
+                        params,
+                    ).fetchall()
         except sqlite3.Error as exc:
             raise MemoryServiceError("Database query error.", status_code=500) from exc
 
-        records = [self._row_to_dict(row, upload_dir=upload_dir) for row in rows]
+        records = [self._row_to_dict(row, upload_base_dir=base_dir) for row in rows]
         groups = group_records_by_proximity(records, proximity_meters=prox_m)
+        timeline_series = [{"date": r["obs_day"], "count": int(r["cnt"])} for r in daily_rows]
 
-        verified_count = sum(1 for r in records if r["verification_status"] == "verified")
-        unverified_count = len(records) - verified_count
-
-        daily_counts: dict[str, int] = {}
-        for r in records:
-            day = str(r["timestamp"])[:10]
-            daily_counts[day] = daily_counts.get(day, 0) + 1
-        timeline_series = [
-            {"date": day, "count": daily_counts[day]} for day in sorted(daily_counts.keys())
-        ]
+        effective_per_page = per_page if per_page is not None else max(1, total_records)
+        total_pages = max(1, math.ceil(total_records / effective_per_page)) if total_records > 0 else 1
 
         return {
             "records": records,
             "location_groups": groups,
             "proximity_threshold_meters": prox_m,
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total_records": total_records,
+                "total_pages": total_pages,
+                "has_next": per_page is not None and page < total_pages,
+                "has_prev": per_page is not None and page > 1,
+            },
             "stats": {
-                "total_records": len(records),
+                "total_records": total_records,
                 "verified_count": verified_count,
                 "unverified_count": unverified_count,
                 "location_clusters_count": len(groups),
@@ -387,6 +490,109 @@ class DisasterMemoryStore:
             "deployment_notice": EPHEMERAL_STORAGE_NOTICE,
         }
 
+    def list_records_for_geo(
+        self,
+        district_id: str | None = None,
+        category: str | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Lightweight SQL query for map display and hazard lookups without clustering or disk stat."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if district_id is not None and district_id.strip() != "":
+            d_key = district_id.strip().lower()
+            if d_key not in ODISHA_DISTRICTS:
+                raise MemoryServiceError("Unknown Odisha district filter.", status_code=404)
+            clauses.append("district_id = ?")
+            params.append(d_key)
+        if category is not None and category.strip() != "":
+            clauses.append("evidence_category = ?")
+            params.append(category.strip())
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        bounded = max(1, min(int(limit), 1000))
+        try:
+            with self._connection() as conn:
+                rows = conn.execute(
+                    f"""
+                    SELECT id, district_id, latitude, longitude, evidence_category,
+                           title, description, location_label, timestamp, source,
+                           verification_status, stored_filename
+                    FROM evidence_records {where_sql}
+                    ORDER BY timestamp DESC
+                    LIMIT ?
+                    """,
+                    [*params, bounded],
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise MemoryServiceError("Database query error.", status_code=500) from exc
+
+        return [
+            {
+                "id": r["id"],
+                "district_id": r["district_id"],
+                "latitude": r["latitude"],
+                "longitude": r["longitude"],
+                "evidence_category": r["evidence_category"],
+                "title": r["title"],
+                "description": r["description"],
+                "location_label": r["location_label"],
+                "timestamp": r["timestamp"],
+                "source": r["source"],
+                "verification_status": r["verification_status"],
+                "stored_filename": r["stored_filename"],
+            }
+            for r in rows
+        ]
+
+    def list_nearby_records(
+        self,
+        district_id: str,
+        latitude: float,
+        longitude: float,
+        proximity_meters: float = 500.0,
+        exclude_id: str | None = None,
+        upload_dir: str | Path | None = None,
+    ) -> list[dict[str, Any]]:
+        """Retrieve observations within proximity_meters using an indexed lat/lon bounding box."""
+        prox_m = _validate_proximity_meters(proximity_meters)
+        d_lat = prox_m / 111_000.0
+        cos_lat = max(0.2, math.cos(math.radians(latitude)))
+        d_lon = prox_m / (111_000.0 * cos_lat)
+
+        try:
+            with self._connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM evidence_records
+                    WHERE district_id = ?
+                      AND latitude BETWEEN ? AND ?
+                      AND longitude BETWEEN ? AND ?
+                    ORDER BY timestamp ASC
+                    """,
+                    (
+                        district_id.strip().lower(),
+                        latitude - d_lat,
+                        latitude + d_lat,
+                        longitude - d_lon,
+                        longitude + d_lon,
+                    ),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise MemoryServiceError("Database query error.", status_code=500) from exc
+
+        base_dir = ensure_upload_dir(upload_dir) if upload_dir is not None else None
+        nearby: list[dict[str, Any]] = []
+        for row in rows:
+            if exclude_id and row["id"] == exclude_id:
+                continue
+            dist = haversine_distance_meters(latitude, longitude, float(row["latitude"]), float(row["longitude"]))
+            if dist <= prox_m:
+                item = self._row_to_dict(row, upload_base_dir=base_dir)
+                item["distance_meters"] = dist
+                nearby.append(item)
+        return nearby
+
     def update_verification_status(
         self,
         record_id: str,
@@ -394,7 +600,7 @@ class DisasterMemoryStore:
         verifier_note: str = "",
         upload_dir: str | Path | None = None,
     ) -> dict[str, Any]:
-        """Update human verification status on an evidence record using parameterized SQL."""
+        """Update human verification status on an evidence record in a single transaction."""
         allowed_statuses = {"verified", "unverified", "flagged"}
         clean_status = str(verification_status or "").strip().lower()
         if clean_status not in allowed_statuses:
@@ -407,30 +613,37 @@ class DisasterMemoryStore:
         if len(clean_note) > 300:
             raise MemoryServiceError("Verifier note must be 300 characters or fewer.", status_code=400)
 
-        # Ensure record exists first
-        self.get_record(record_id, upload_dir=upload_dir)
+        if not isinstance(record_id, str) or not record_id.strip() or len(record_id.strip()) > 32:
+            raise MemoryServiceError("Invalid evidence record ID.", status_code=400)
+        clean_id = record_id.strip()
         verified_at = datetime.now(timezone.utc).isoformat() if clean_status == "verified" else None
 
         try:
-            with self._connect() as conn:
-                conn.execute(
+            with self._connection() as conn:
+                cur = conn.execute(
                     """
                     UPDATE evidence_records
                     SET verification_status = ?, verifier_note = ?, verified_at = ?
                     WHERE id = ?
                     """,
-                    (clean_status, clean_note or None, verified_at, record_id.strip()),
+                    (clean_status, clean_note or None, verified_at, clean_id),
                 )
-                conn.commit()
+                if cur.rowcount == 0:
+                    raise MemoryServiceError("Evidence record not found.", status_code=404)
+                row = conn.execute(
+                    "SELECT * FROM evidence_records WHERE id = ?",
+                    (clean_id,),
+                ).fetchone()
         except sqlite3.Error as exc:
             raise MemoryServiceError("Failed to update verification status.", status_code=500) from exc
 
-        return self.get_record(record_id.strip(), upload_dir=upload_dir)
+        base_dir = ensure_upload_dir(upload_dir) if upload_dir is not None else None
+        return self._row_to_dict(row, upload_base_dir=base_dir)
 
     def save_agent_run(self, assessment: dict[str, Any]) -> None:
         """Persist an explainable multi-agent assessment run for traceability."""
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 conn.execute(
                     """
                     INSERT INTO agent_runs (
@@ -446,15 +659,20 @@ class DisasterMemoryStore:
                         assessment["executed_at_utc"],
                     ),
                 )
-                conn.commit()
         except sqlite3.Error as exc:
             raise MemoryServiceError("Failed to persist agent processing history.", status_code=500) from exc
 
-    def list_agent_runs(self, record_id: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
-        """Retrieve recent multi-agent processing history summaries."""
+    def list_agent_runs(
+        self,
+        record_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Retrieve paginated multi-agent processing history summaries."""
         bounded_limit = max(1, min(int(limit), 100))
+        bounded_offset = max(0, int(offset))
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 if record_id and record_id.strip():
                     rows = conn.execute(
                         """
@@ -462,9 +680,9 @@ class DisasterMemoryStore:
                         FROM agent_runs
                         WHERE record_id = ?
                         ORDER BY created_at DESC
-                        LIMIT ?
+                        LIMIT ? OFFSET ?
                         """,
-                        (record_id.strip(), bounded_limit),
+                        (record_id.strip(), bounded_limit, bounded_offset),
                     ).fetchall()
                 else:
                     rows = conn.execute(
@@ -472,9 +690,9 @@ class DisasterMemoryStore:
                         SELECT run_id, record_id, priority_score, priority_category, created_at
                         FROM agent_runs
                         ORDER BY created_at DESC
-                        LIMIT ?
+                        LIMIT ? OFFSET ?
                         """,
-                        (bounded_limit,),
+                        (bounded_limit, bounded_offset),
                     ).fetchall()
         except sqlite3.Error as exc:
             raise MemoryServiceError("Failed to load agent processing history.", status_code=500) from exc
@@ -490,12 +708,27 @@ class DisasterMemoryStore:
             for r in rows
         ]
 
+    def count_agent_runs(self, record_id: str | None = None) -> int:
+        """Count total persisted multi-agent runs for pagination."""
+        try:
+            with self._connection() as conn:
+                if record_id and record_id.strip():
+                    row = conn.execute(
+                        "SELECT COUNT(*) AS cnt FROM agent_runs WHERE record_id = ?",
+                        (record_id.strip(),),
+                    ).fetchone()
+                else:
+                    row = conn.execute("SELECT COUNT(*) AS cnt FROM agent_runs").fetchone()
+            return int(row["cnt"])
+        except sqlite3.Error as exc:
+            raise MemoryServiceError("Failed to count agent processing history.", status_code=500) from exc
+
     def get_agent_run(self, run_id: str) -> dict[str, Any]:
         """Retrieve a full persisted multi-agent assessment run by run_id."""
         if not isinstance(run_id, str) or not run_id.strip() or len(run_id.strip()) > 40:
             raise MemoryServiceError("Invalid run_id.", status_code=400)
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 row = conn.execute(
                     "SELECT payload_json FROM agent_runs WHERE run_id = ?",
                     (run_id.strip(),),
@@ -567,7 +800,7 @@ def group_records_by_proximity(
     return clusters
 
 
-def _open_verified_image(upload_dir: str | Path, stored_filename: str, max_pixels: int) -> Image.Image:
+def _open_verified_image(upload_dir: str | Path, stored_filename: str, max_pixels: int) -> tuple[Image.Image, str, int]:
     try:
         path = resolve_safe_upload_path(upload_dir, stored_filename)
     except ValueError as exc:
@@ -581,17 +814,28 @@ def _open_verified_image(upload_dir: str | Path, stored_filename: str, max_pixel
     previous_max = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = max_pixels
     try:
-        with Image.open(path) as probe:
+        raw_bytes = path.read_bytes()
+        with Image.open(BytesIO(raw_bytes)) as probe:
+            fmt = (probe.format or "").upper()
             probe.verify()
-        with Image.open(path) as img:
+        with Image.open(BytesIO(raw_bytes)) as img:
             img.load()
-            return ImageOps.exif_transpose(img).copy()
+            orientation = img.getexif().get(274, 1)
+            oriented = ImageOps.exif_transpose(img) if orientation != 1 else img.copy()
+            return oriented, fmt, len(raw_bytes)
     except Image.DecompressionBombError as exc:
         raise MemoryServiceError("Image exceeds safe processing dimensions.", status_code=400) from exc
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise MemoryServiceError("Corrupted or unreadable evidence image.", status_code=400) from exc
     finally:
         Image.MAX_IMAGE_PIXELS = previous_max
+
+
+def _to_compare_gray(img: Image.Image) -> Image.Image:
+    """Downscale before grayscale conversion to avoid full-resolution intermediate allocations."""
+    work = img.copy()
+    work.thumbnail((256, 256), Image.Resampling.BILINEAR)
+    return work.convert("L").resize(_COMPARE_GRID_SIZE, Image.Resampling.BILINEAR)
 
 
 def _compute_histogram_cosine_similarity(gray_a: Image.Image, gray_b: Image.Image) -> float:
@@ -612,13 +856,16 @@ def compare_memory_images(
     upload_dir: str | Path,
     proximity_meters: float = 500.0,
     max_pixels: int = 25_000_000,
+    record_a_override: dict[str, Any] | None = None,
+    record_b_override: dict[str, Any] | None = None,
+    precomputed_metrics_b: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare two location-matched evidence images without fabricating semantic claims."""
     if not record_id_a or not record_id_b or record_id_a.strip() == record_id_b.strip():
         raise MemoryServiceError("Select two distinct evidence records to compare.")
 
-    rec_a = store.get_record(record_id_a, upload_dir=upload_dir)
-    rec_b = store.get_record(record_id_b, upload_dir=upload_dir)
+    rec_a = record_a_override or store.get_record(record_id_a, upload_dir=upload_dir)
+    rec_b = record_b_override or store.get_record(record_id_b, upload_dir=upload_dir)
 
     distance_m = haversine_distance_meters(
         rec_a["latitude"],
@@ -639,11 +886,14 @@ def compare_memory_images(
             status_code=400,
         )
 
-    img_a = _open_verified_image(upload_dir, rec_a["stored_filename"], max_pixels)
-    img_b = _open_verified_image(upload_dir, rec_b["stored_filename"], max_pixels)
+    img_a, fmt_a, size_a = _open_verified_image(upload_dir, rec_a["stored_filename"], max_pixels)
+    img_b, fmt_b, size_b = _open_verified_image(upload_dir, rec_b["stored_filename"], max_pixels)
 
-    metrics_a = analyze_pil_image(img_a, image_format=img_a.format)
-    metrics_b = analyze_pil_image(img_b, image_format=img_b.format)
+    metrics_a = analyze_pil_image(img_a, image_format=fmt_a, size_bytes=size_a)
+    if precomputed_metrics_b is not None:
+        metrics_b = {"measurements": precomputed_metrics_b}
+    else:
+        metrics_b = analyze_pil_image(img_b, image_format=fmt_b, size_bytes=size_b)
 
     dim_a = metrics_a["measurements"]["dimensions"]
     dim_b = metrics_b["measurements"]["dimensions"]
@@ -659,8 +909,8 @@ def compare_memory_images(
 
     similarity_result: dict[str, Any]
     if comparable:
-        gray_a = img_a.convert("L").resize(_COMPARE_GRID_SIZE, Image.Resampling.BILINEAR)
-        gray_b = img_b.convert("L").resize(_COMPARE_GRID_SIZE, Image.Resampling.BILINEAR)
+        gray_a = _to_compare_gray(img_a)
+        gray_b = _to_compare_gray(img_b)
         diff_img = ImageChops.difference(gray_a, gray_b)
         mean_abs_diff = float(ImageStat.Stat(diff_img).mean[0])
         mean_abs_diff_pct = round((mean_abs_diff / 255.0) * 100.0, 1)

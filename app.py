@@ -336,14 +336,17 @@ def create_app(config_name: str | None = None) -> Flask:
     def _merged_geo_evidence(
         district_param: str | None,
         include_demo: bool,
+        category_filter: str | None = None,
     ) -> dict[str, Any]:
-        """Combine in-memory geo records with SQLite-persisted Disaster Memory records."""
+        """Combine in-memory geo records with SQLite-persisted Disaster Memory records efficiently."""
         data = geo_store.list_evidence(district_id=district_param, include_demo=include_demo)
+        if category_filter:
+            data["items"] = [i for i in data["items"] if i["evidence_type"] == category_filter]
         seen_ids = {item["id"] for item in data["items"]}
-        persisted = _get_memory_store().list_records(
+        persisted = _get_memory_store().list_records_for_geo(
             district_id=district_param,
-            upload_dir=application.config["UPLOAD_FOLDER"],
-        )["records"]
+            category=category_filter,
+        )
         added = 0
         for rec in persisted:
             if rec["id"] in seen_ids:
@@ -435,8 +438,12 @@ def create_app(config_name: str | None = None) -> Flask:
                 return jsonify({"ok": False, "error": exc.message}), exc.status_code
 
         try:
-            merged = _merged_geo_evidence(district_filter, include_demo=True)
-            hazards = [item for item in merged["items"] if item["evidence_type"] == "blocked_roads"]
+            merged = _merged_geo_evidence(
+                district_filter,
+                include_demo=True,
+                category_filter="blocked_roads",
+            )
+            hazards = merged["items"]
         except (EvidenceValidationError, MemoryServiceError):
             hazards = geo_store.list_blocked_road_reports(district_id=district_filter)
         try:
@@ -454,6 +461,18 @@ def create_app(config_name: str | None = None) -> Flask:
 
         return jsonify({"ok": True, "route": route}), 200
 
+    def _parse_int_arg(name: str, default: int | None, minimum: int, maximum: int) -> int | None:
+        raw = request.args.get(name)
+        if raw is None or raw.strip() == "":
+            return default
+        try:
+            val = int(raw.strip())
+        except ValueError as exc:
+            raise ValueError(f"Query parameter '{name}' must be an integer.") from exc
+        if val < minimum or val > maximum:
+            raise ValueError(f"Query parameter '{name}' must be between {minimum} and {maximum}.")
+        return val
+
     @application.get("/api/memory/records")
     def memory_list_records() -> tuple[Response, int]:
         """Retrieve filtered chronological Disaster Memory records and proximity groups."""
@@ -465,13 +484,19 @@ def create_app(config_name: str | None = None) -> Flask:
             application.config["MEMORY_PROXIMITY_METERS"],
         )
         try:
+            page = _parse_int_arg("page", 1, 1, 100_000) or 1
+            per_page = _parse_int_arg("per_page", None, 1, 200)
             payload = _get_memory_store().list_records(
                 district_id=district_param,
                 category=category_param,
                 sort_order=sort_param,
                 proximity_meters=proximity_param,
                 upload_dir=application.config["UPLOAD_FOLDER"],
+                page=page,
+                per_page=per_page,
             )
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
         except MemoryServiceError as exc:
             return jsonify({"ok": False, "error": exc.message}), exc.status_code
 
@@ -580,13 +605,37 @@ def create_app(config_name: str | None = None) -> Flask:
 
     @application.get("/api/agents/history")
     def agents_history() -> tuple[Response, int]:
-        """Retrieve recent multi-agent processing runs."""
+        """Retrieve paginated multi-agent processing runs."""
         record_id = request.args.get("record_id")
         try:
-            runs = _get_memory_store().list_agent_runs(record_id=record_id, limit=25)
+            page = _parse_int_arg("page", 1, 1, 100_000) or 1
+            per_page = _parse_int_arg("per_page", 25, 1, 100) or 25
+            offset = (page - 1) * per_page
+            store = _get_memory_store()
+            runs = store.list_agent_runs(record_id=record_id, limit=per_page, offset=offset)
+            total_runs = store.count_agent_runs(record_id=record_id)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
         except MemoryServiceError as exc:
             return jsonify({"ok": False, "error": exc.message}), exc.status_code
-        return jsonify({"ok": True, "runs": runs}), 200
+        total_pages = max(1, (total_runs + per_page - 1) // per_page) if total_runs > 0 else 1
+        return (
+            jsonify(
+                {
+                    "ok": True,
+                    "runs": runs,
+                    "pagination": {
+                        "page": page,
+                        "per_page": per_page,
+                        "total_records": total_runs,
+                        "total_pages": total_pages,
+                        "has_next": page < total_pages,
+                        "has_prev": page > 1,
+                    },
+                }
+            ),
+            200,
+        )
 
     @application.get("/api/agents/runs/<run_id>")
     def agents_get_run(run_id: str) -> tuple[Response, int]:

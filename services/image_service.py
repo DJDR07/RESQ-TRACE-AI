@@ -31,6 +31,10 @@ class ImageValidationError(Exception):
         self.status_code = status_code
 
 
+_CLEANUP_LAST_RUN: dict[Path, float] = {}
+_CLEANUP_MIN_INTERVAL_SECONDS = 60.0
+
+
 def ensure_upload_dir(upload_dir: str | Path) -> Path:
     """Create and return the resolved temporary upload directory."""
     path = Path(upload_dir)
@@ -39,23 +43,27 @@ def ensure_upload_dir(upload_dir: str | Path) -> Path:
 
 
 def cleanup_expired_uploads(upload_dir: Path, ttl_seconds: int) -> int:
-    """Remove temporary upload files older than ttl_seconds."""
+    """Remove temporary upload files older than ttl_seconds using os.scandir."""
     if ttl_seconds <= 0 or not upload_dir.exists():
         return 0
 
     now = time.time()
     removed = 0
-    for entry in upload_dir.iterdir():
-        if not entry.is_file():
-            continue
-        if not SAFE_STORED_FILENAME_RE.fullmatch(entry.name):
-            continue
-        try:
-            if now - entry.stat().st_mtime > ttl_seconds:
-                entry.unlink(missing_ok=True)
-                removed += 1
-        except OSError:
-            continue
+    try:
+        with os.scandir(upload_dir) as entries:
+            for entry in entries:
+                if not SAFE_STORED_FILENAME_RE.fullmatch(entry.name):
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    if now - entry.stat(follow_symlinks=False).st_mtime > ttl_seconds:
+                        os.unlink(entry.path)
+                        removed += 1
+                except OSError:
+                    continue
+    except OSError:
+        return removed
     return removed
 
 
@@ -80,7 +88,8 @@ def _decode_and_validate_image(
 
         with Image.open(BytesIO(raw_bytes)) as img:
             img.load()
-            oriented = ImageOps.exif_transpose(img)
+            orientation = img.getexif().get(274, 1)
+            oriented = ImageOps.exif_transpose(img) if orientation != 1 else img
             width, height = oriented.size
             color_mode = oriented.mode
     except ImageValidationError:
@@ -150,7 +159,10 @@ def validate_and_store_image(
         raise ImageValidationError("Unsupported image format.", status_code=400)
 
     base_dir = ensure_upload_dir(upload_dir)
-    cleanup_expired_uploads(base_dir, ttl_seconds)
+    now = time.monotonic()
+    if now - _CLEANUP_LAST_RUN.get(base_dir, 0.0) >= _CLEANUP_MIN_INTERVAL_SECONDS:
+        _CLEANUP_LAST_RUN[base_dir] = now
+        cleanup_expired_uploads(base_dir, ttl_seconds)
 
     stored_filename = f"{secrets.token_hex(16)}{extension}"
     target_path = (base_dir / stored_filename).resolve()

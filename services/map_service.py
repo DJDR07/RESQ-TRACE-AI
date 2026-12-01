@@ -334,43 +334,81 @@ def _validate_geojson_geometry(geometry: Any) -> bool:
     return False
 
 
+_BOUNDARY_CACHE: dict[Path, tuple[int | None, tuple[dict[str, dict[str, Any]], dict[str, Any]]]] = {}
+_FACILITIES_CACHE: dict[Path, tuple[int | None, dict[str, Any]]] = {}
+_CACHE_LOCK = threading.Lock()
+
+_FALLBACK_DISTRICTS: dict[str, dict[str, Any]] = {
+    key: {
+        **val,
+        "boundary_classification": APPROXIMATE_BOUNDARY_LABEL,
+        "boundary_source": "Approximate Demo Sector Polygon (Fallback)",
+    }
+    for key, val in ODISHA_DISTRICTS.items()
+}
+_FALLBACK_META: dict[str, Any] = {
+    "loaded_from_file": False,
+    "boundary_classification": APPROXIMATE_BOUNDARY_LABEL,
+    "source": "Fallback simplified demonstration polygons",
+    "licence": "Internal demonstration geometry",
+    "retrieved_at_utc": None,
+    "note": (
+        "APPROXIMATE DEMO BOUNDARIES — external open GIS boundary file unavailable or not loaded."
+    ),
+}
+_EMPTY_FACILITIES_RESULT: dict[str, Any] = {
+    "available": False,
+    "source": None,
+    "licence": None,
+    "retrieved_at_utc": None,
+    "facilities": [],
+    "invalid_skipped": 0,
+    "notice": (
+        "No local OpenStreetMap facility dataset loaded. Facility markers shown are "
+        "SIMULATED DEMONSTRATION DATA only and require official local verification."
+    ),
+}
+
+
+def _file_mtime_ns(path: Path) -> int | None:
+    try:
+        st = path.stat()
+        return st.st_mtime_ns
+    except OSError:
+        return None
+
+
 def load_local_district_boundaries(
     geojson_path: str | Path | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Load validated local Odisha district GeoJSON or fall back to labeled demo boundaries."""
-    target_path = Path(geojson_path) if geojson_path is not None else DEFAULT_BOUNDARIES_FILE
-    districts = copy.deepcopy(ODISHA_DISTRICTS)
+    target_path = (Path(geojson_path) if geojson_path is not None else DEFAULT_BOUNDARIES_FILE).resolve()
+    mtime_ns = _file_mtime_ns(target_path)
 
-    for rec in districts.values():
-        rec["boundary_classification"] = APPROXIMATE_BOUNDARY_LABEL
-        rec["boundary_source"] = "Approximate Demo Sector Polygon (Fallback)"
+    with _CACHE_LOCK:
+        cached = _BOUNDARY_CACHE.get(target_path)
+        if cached is not None and cached[0] == mtime_ns:
+            return cached[1]
 
-    fallback_meta = {
-        "loaded_from_file": False,
-        "boundary_classification": APPROXIMATE_BOUNDARY_LABEL,
-        "source": "Fallback simplified demonstration polygons",
-        "licence": "Internal demonstration geometry",
-        "retrieved_at_utc": None,
-        "note": (
-            "APPROXIMATE DEMO BOUNDARIES — external open GIS boundary file unavailable or not loaded."
-        ),
-    }
-
-    if not target_path.is_file():
-        return districts, fallback_meta
+    if mtime_ns is None or not target_path.is_file():
+        result = (_FALLBACK_DISTRICTS, _FALLBACK_META)
+        with _CACHE_LOCK:
+            _BOUNDARY_CACHE[target_path] = (mtime_ns, result)
+        return result
 
     try:
         payload = json.loads(target_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return districts, fallback_meta
+        return _FALLBACK_DISTRICTS, _FALLBACK_META
 
     if not isinstance(payload, dict) or payload.get("type") != "FeatureCollection":
-        return districts, fallback_meta
+        return _FALLBACK_DISTRICTS, _FALLBACK_META
 
     features = payload.get("features")
     if not isinstance(features, list):
-        return districts, fallback_meta
+        return _FALLBACK_DISTRICTS, _FALLBACK_META
 
+    districts = copy.deepcopy(_FALLBACK_DISTRICTS)
     updated_count = 0
     for feat in features:
         if not isinstance(feat, dict) or feat.get("type") != "Feature":
@@ -397,10 +435,10 @@ def load_local_district_boundaries(
         updated_count += 1
 
     if updated_count == 0:
-        return districts, fallback_meta
+        return _FALLBACK_DISTRICTS, _FALLBACK_META
 
     file_meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-    return districts, {
+    meta = {
         "loaded_from_file": True,
         "loaded_districts_count": updated_count,
         "boundary_classification": (
@@ -412,34 +450,35 @@ def load_local_district_boundaries(
         "retrieved_at_utc": file_meta.get("retrieved_at_utc"),
         "note": f"Loaded {updated_count} district GeoJSON boundaries from local open GIS file.",
     }
+    result = (districts, meta)
+    with _CACHE_LOCK:
+        _BOUNDARY_CACHE[target_path] = (mtime_ns, result)
+    return result
 
 
 def load_local_facilities(facilities_path: str | Path | None = None) -> dict[str, Any]:
     """Load and validate locally stored OpenStreetMap facilities if available."""
-    target_path = Path(facilities_path) if facilities_path is not None else DEFAULT_FACILITIES_FILE
-    empty_result = {
-        "available": False,
-        "source": None,
-        "licence": None,
-        "retrieved_at_utc": None,
-        "facilities": [],
-        "invalid_skipped": 0,
-        "notice": (
-            "No local OpenStreetMap facility dataset loaded. Facility markers shown are "
-            "SIMULATED DEMONSTRATION DATA only and require official local verification."
-        ),
-    }
-    if not target_path.is_file():
-        return empty_result
+    target_path = (Path(facilities_path) if facilities_path is not None else DEFAULT_FACILITIES_FILE).resolve()
+    mtime_ns = _file_mtime_ns(target_path)
+
+    with _CACHE_LOCK:
+        cached = _FACILITIES_CACHE.get(target_path)
+        if cached is not None and cached[0] == mtime_ns:
+            return cached[1]
+
+    if mtime_ns is None or not target_path.is_file():
+        with _CACHE_LOCK:
+            _FACILITIES_CACHE[target_path] = (mtime_ns, _EMPTY_FACILITIES_RESULT)
+        return _EMPTY_FACILITIES_RESULT
 
     try:
         payload = json.loads(target_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return empty_result
+        return _EMPTY_FACILITIES_RESULT
 
     raw_list = payload.get("facilities") if isinstance(payload, dict) else None
     if not isinstance(raw_list, list):
-        return empty_result
+        return _EMPTY_FACILITIES_RESULT
 
     valid_items: list[dict[str, Any]] = []
     skipped = 0
@@ -479,7 +518,7 @@ def load_local_facilities(facilities_path: str | Path | None = None) -> dict[str
         )
 
     meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-    return {
+    result = {
         "available": True,
         "source": meta.get("source", "OpenStreetMap"),
         "licence": meta.get("licence", "ODbL 1.0"),
@@ -491,6 +530,9 @@ def load_local_facilities(facilities_path: str | Path | None = None) -> dict[str
             "Mapped facilities require local official verification before dispatch.",
         ),
     }
+    with _CACHE_LOCK:
+        _FACILITIES_CACHE[target_path] = (mtime_ns, result)
+    return result
 
 
 def get_district(district_id: str, geojson_path: str | Path | None = None) -> dict[str, Any]:

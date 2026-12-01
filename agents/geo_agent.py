@@ -63,38 +63,36 @@ def run_geographic_intelligence_agent(
     lon = float(record["longitude"])
     in_odisha = is_within_odisha_bounds(lat, lon)
 
-    all_mem = memory_store.list_records(
+    nearby_full = memory_store.list_nearby_records(
         district_id=record["district_id"],
+        latitude=lat,
+        longitude=lon,
         proximity_meters=proximity_meters,
+        exclude_id=record["id"],
         upload_dir=upload_dir,
-    )["records"]
+    )
 
     nearby_reports: list[dict[str, Any]] = []
     conflicting_reports: list[str] = []
-    seen_ids = {record["id"]}
 
-    for other in all_mem:
-        if other["id"] in seen_ids:
-            continue
-        dist = haversine_distance_meters(lat, lon, float(other["latitude"]), float(other["longitude"]))
-        if dist <= proximity_meters:
-            seen_ids.add(other["id"])
-            nearby_reports.append(
-                {
-                    "id": other["id"],
-                    "title": other["title"],
-                    "evidence_category": other["evidence_category"],
-                    "verification_status": other["verification_status"],
-                    "timestamp": other["timestamp"],
-                    "distance_meters": dist,
-                    "source": other["source"],
-                }
+    for other in nearby_full:
+        dist = float(other["distance_meters"])
+        nearby_reports.append(
+            {
+                "id": other["id"],
+                "title": other["title"],
+                "evidence_category": other["evidence_category"],
+                "verification_status": other["verification_status"],
+                "timestamp": other["timestamp"],
+                "distance_meters": dist,
+                "source": other["source"],
+            }
+        )
+        if other["evidence_category"] != record["evidence_category"]:
+            conflicting_reports.append(
+                f"Nearby observation {other['id']} ({dist} m) reports category "
+                f"'{other['evidence_category']}' vs current '{record['evidence_category']}'."
             )
-            if other["evidence_category"] != record["evidence_category"]:
-                conflicting_reports.append(
-                    f"Nearby observation {other['id']} ({dist} m) reports category "
-                    f"'{other['evidence_category']}' vs current '{record['evidence_category']}'."
-                )
 
     # Retrieve facilities clearly separating verified/OSM-unverified vs SIMULATED DEMONSTRATION DATA
     local_fac = load_local_facilities()
@@ -170,4 +168,5 @@ def run_geographic_intelligence_agent(
         "simulated_demo_facilities": demo_facilities,
         "conflicts_detected": conflicting_reports,
         "limitations": limitations,
+        "_nearby_records_cache": nearby_full,
     }

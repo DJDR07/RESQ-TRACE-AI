@@ -1146,6 +1146,16 @@ code {
   margin-top: 1.15rem;
 }
 
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
 @media (max-width: 1080px) {
   .geo-layout {
     grid-template-columns: 1fr;

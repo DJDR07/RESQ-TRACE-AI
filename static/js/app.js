@@ -217,8 +217,34 @@
   const agTraceContext = document.getElementById("ag-trace-context");
   const agHistoryCount = document.getElementById("ag-history-count");
   const agHistoryTbody = document.getElementById("ag-history-tbody");
+  const agPrevBtn = document.getElementById("ag-prev-btn");
+  const agPageInfo = document.getElementById("ag-page-info");
+  const agNextBtn = document.getElementById("ag-next-btn");
+  const memPrevBtn = document.getElementById("mem-prev-btn");
+  const memPageInfo = document.getElementById("mem-page-info");
+  const memNextBtn = document.getElementById("mem-next-btn");
 
   let activeAgentRunId = null;
+  let memoryPage = 1;
+  let agentsHistoryPage = 1;
+  let memoryDirty = true;
+  let agentsDirty = true;
+  let geoAbortCtrl = null;
+  let memoryAbortCtrl = null;
+  let agentAbortCtrl = null;
+
+  function debounce(fn, waitMs = 250) {
+    let timer = null;
+    return (...args) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), waitMs);
+    };
+  }
+
+  function invalidateCachedViews() {
+    memoryDirty = true;
+    agentsDirty = true;
+  }
   const demoProgressBadge = document.getElementById("demo-progress-badge");
   const completedDemoSteps = new Set();
 
@@ -287,9 +313,13 @@
         }
       });
     } else if (panelId === "panel-disaster-memory") {
-      loadDisasterMemory();
+      if (memoryDirty) {
+        loadDisasterMemory();
+      }
     } else if (panelId === "panel-agent-command-centre") {
-      loadAgentCommandCentre();
+      if (agentsDirty) {
+        loadAgentCommandCentre();
+      }
     }
   }
 
@@ -606,6 +636,7 @@
       if (stagedFilename) {
         await deleteStagedOnServer(stagedFilename);
         stagedFilename = null;
+        invalidateCachedViews();
       }
       updateEvidenceImageCheckbox();
       if (fileInput) {
@@ -653,6 +684,7 @@
           await deleteStagedOnServer(stagedFilename);
         }
         stagedFilename = payload.stored_filename;
+        invalidateCachedViews();
         updateEvidenceImageCheckbox();
 
         revokeObjectUrl();
@@ -1109,6 +1141,7 @@
         tr.appendChild(td);
         geoEvidenceTbody.appendChild(tr);
       } else {
+        const frag = document.createDocumentFragment();
         visible.forEach((item) => {
           const meta = getLayerMeta(item.evidence_type);
           const tr = document.createElement("tr");
@@ -1160,8 +1193,9 @@
           tr.appendChild(tdTitle);
           tr.appendChild(tdSrc);
           tr.appendChild(tdVer);
-          geoEvidenceTbody.appendChild(tr);
+          frag.appendChild(tr);
         });
+        geoEvidenceTbody.appendChild(frag);
       }
     }
 
@@ -1233,9 +1267,19 @@
   async function selectDistrictAndLoadEvidence(districtId) {
     if (!districtId) return;
     selectedDistrictId = districtId;
+    if (geoAbortCtrl) geoAbortCtrl.abort();
+    geoAbortCtrl = new AbortController();
+    const { signal } = geoAbortCtrl;
     try {
-      const distResp = await fetch(`/api/geo/districts/${encodeURIComponent(districtId)}`);
-      const distData = await distResp.json();
+      const includeDemo = geoIncludeDemo ? geoIncludeDemo.checked : true;
+      const [distResp, evResp] = await Promise.all([
+        fetch(`/api/geo/districts/${encodeURIComponent(districtId)}`, { signal }),
+        fetch(
+          `/api/geo/evidence?district=${encodeURIComponent(districtId)}&include_demo=${includeDemo}`,
+          { signal }
+        ),
+      ]);
+      const [distData, evData] = await Promise.all([distResp.json(), evResp.json()]);
       if (distResp.ok && distData.ok && distData.district) {
         const d = distData.district;
         if (geoDistrictHazard) {
@@ -1269,11 +1313,6 @@
         }
       }
 
-      const includeDemo = geoIncludeDemo ? geoIncludeDemo.checked : true;
-      const evResp = await fetch(
-        `/api/geo/evidence?district=${encodeURIComponent(districtId)}&include_demo=${includeDemo}`
-      );
-      const evData = await evResp.json();
       if (evResp.ok && evData.ok) {
         geoEvidenceItems = evData.items || [];
         if (geoLayersMeta.length === 0 && evData.layers) {
@@ -1282,7 +1321,8 @@
         }
         renderEvidenceOnMapAndTable();
       }
-    } catch (_err) {
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
       if (geoMapStatus) {
         geoMapStatus.textContent = "Failed to load district or evidence data from server.";
       }
@@ -1562,6 +1602,7 @@
         geoEvidenceStatus.textContent =
           `Recorded ${data.evidence.id} (${data.evidence.verification_status}). Responders must verify before dispatch.`;
         geoEvidenceStatus.classList.add("is-success");
+        invalidateCachedViews();
         markDemoStep("observe");
         await selectDistrictAndLoadEvidence(geoDistrictSelect ? geoDistrictSelect.value : "kendrapara");
         markDemoStep("map");
@@ -1640,7 +1681,14 @@
     }
 
     const records = data.records || [];
-    if (memTimelineBadge) memTimelineBadge.textContent = `${records.length} record(s)`;
+    const pag = data.pagination || { page: 1, total_pages: 1, total_records: records.length, has_prev: false, has_next: false };
+    if (memTimelineBadge) {
+      memTimelineBadge.textContent = `${records.length} of ${pag.total_records} record(s)`;
+    }
+    if (memPageInfo) memPageInfo.textContent = `Page ${pag.page} of ${pag.total_pages}`;
+    if (memPrevBtn) memPrevBtn.disabled = !pag.has_prev;
+    if (memNextBtn) memNextBtn.disabled = !pag.has_next;
+
     if (memTimelineTbody) {
       memTimelineTbody.replaceChildren();
       if (records.length === 0) {
@@ -1651,6 +1699,7 @@
         tr.appendChild(td);
         memTimelineTbody.appendChild(tr);
       } else {
+        const frag = document.createDocumentFragment();
         records.forEach((rec) => {
           const tr = document.createElement("tr");
 
@@ -1695,8 +1744,9 @@
           tr.appendChild(tdTitle);
           tr.appendChild(tdSrc);
           tr.appendChild(tdAct);
-          memTimelineTbody.appendChild(tr);
+          frag.appendChild(tr);
         });
+        memTimelineTbody.appendChild(frag);
       }
     }
 
@@ -1784,30 +1834,66 @@
 
   async function loadDisasterMemory() {
     if (!memTimelineTbody) return;
+    if (memoryAbortCtrl) memoryAbortCtrl.abort();
+    memoryAbortCtrl = new AbortController();
     const params = new URLSearchParams();
+    params.set("page", String(memoryPage));
+    params.set("per_page", "25");
     if (memDistrictFilter && memDistrictFilter.value) params.set("district", memDistrictFilter.value);
     if (memCategoryFilter && memCategoryFilter.value) params.set("category", memCategoryFilter.value);
     if (memSortSelect && memSortSelect.value) params.set("sort", memSortSelect.value);
     if (memProximityInput && memProximityInput.value) params.set("proximity_m", memProximityInput.value);
 
     try {
-      const resp = await fetch(`/api/memory/records?${params.toString()}`, { cache: "no-store" });
+      const resp = await fetch(`/api/memory/records?${params.toString()}`, {
+        cache: "no-store",
+        signal: memoryAbortCtrl.signal,
+      });
       const data = await resp.json();
       if (resp.ok && data.ok) {
+        memoryDirty = false;
         renderMemoryDashboard(data);
         if ((data.records || []).length > 0) {
           markDemoStep("memory");
         }
       }
-    } catch (_err) {
-      // Ignore transient errors
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
     }
   }
 
-  [memDistrictFilter, memCategoryFilter, memSortSelect, memProximityInput].forEach((el) => {
-    if (el) el.addEventListener("change", loadDisasterMemory);
+  const debouncedMemoryReload = debounce(() => {
+    memoryPage = 1;
+    loadDisasterMemory();
+  }, 250);
+
+  [memDistrictFilter, memCategoryFilter, memSortSelect].forEach((el) => {
+    if (el) {
+      el.addEventListener("change", () => {
+        memoryPage = 1;
+        loadDisasterMemory();
+      });
+    }
   });
+  if (memProximityInput) {
+    memProximityInput.addEventListener("input", debouncedMemoryReload);
+    memProximityInput.addEventListener("change", debouncedMemoryReload);
+  }
   if (memRefreshBtn) memRefreshBtn.addEventListener("click", loadDisasterMemory);
+  if (memPrevBtn) {
+    memPrevBtn.addEventListener("click", () => {
+      if (memoryPage > 1) {
+        memoryPage -= 1;
+        loadDisasterMemory();
+      }
+    });
+  }
+  if (memNextBtn) {
+    memNextBtn.addEventListener("click", () => {
+      memoryPage += 1;
+      loadDisasterMemory();
+    });
+  }
 
   if (memCreateForm) {
     memCreateForm.addEventListener("submit", async (event) => {
@@ -1839,8 +1925,10 @@
         if (memNewDesc) memNewDesc.value = "";
         memCreateStatus.textContent = `Saved ${data.record.id} (${data.record.verification_status}).`;
         memCreateStatus.classList.add("is-success");
+        invalidateCachedViews();
         markDemoStep("observe");
         markDemoStep("memory");
+        memoryPage = 1;
         await loadDisasterMemory();
       } catch (_err) {
         memCreateStatus.textContent = "Network error while saving observation.";
@@ -2037,10 +2125,13 @@
 
   async function loadAgentCommandCentre() {
     if (!agentRecordSelect) return;
+    if (agentAbortCtrl) agentAbortCtrl.abort();
+    agentAbortCtrl = new AbortController();
+    const { signal } = agentAbortCtrl;
     try {
       const [recResp, histResp] = await Promise.all([
-        fetch("/api/memory/records", { cache: "no-store" }),
-        fetch("/api/agents/history", { cache: "no-store" }),
+        fetch("/api/memory/records?page=1&per_page=100", { cache: "no-store", signal }),
+        fetch(`/api/agents/history?page=${agentsHistoryPage}&per_page=15`, { cache: "no-store", signal }),
       ]);
       const recData = await recResp.json();
       const histData = await histResp.json();
@@ -2055,12 +2146,14 @@
           opt.textContent = "No evidence records persisted yet (add one in Geospatial or Disaster Memory)";
           agentRecordSelect.appendChild(opt);
         } else {
+          const frag = document.createDocumentFragment();
           records.forEach((r) => {
             const opt = document.createElement("option");
             opt.value = r.id;
             opt.textContent = `${r.id} · ${r.title} (${r.district_name}, ${r.verification_status})`;
-            agentRecordSelect.appendChild(opt);
+            frag.appendChild(opt);
           });
+          agentRecordSelect.appendChild(frag);
           if (prev && records.some((r) => r.id === prev)) {
             agentRecordSelect.value = prev;
           }
@@ -2069,7 +2162,12 @@
 
       if (histResp.ok && histData.ok && agHistoryTbody) {
         const runs = histData.runs || [];
-        if (agHistoryCount) agHistoryCount.textContent = `${runs.length} run(s)`;
+        const pag = histData.pagination || { page: 1, total_pages: 1, total_records: runs.length, has_prev: false, has_next: false };
+        if (agHistoryCount) agHistoryCount.textContent = `${pag.total_records} run(s)`;
+        if (agPageInfo) agPageInfo.textContent = `Page ${pag.page} of ${pag.total_pages}`;
+        if (agPrevBtn) agPrevBtn.disabled = !pag.has_prev;
+        if (agNextBtn) agNextBtn.disabled = !pag.has_next;
+
         agHistoryTbody.replaceChildren();
         if (runs.length === 0) {
           const tr = document.createElement("tr");
@@ -2079,6 +2177,7 @@
           tr.appendChild(td);
           agHistoryTbody.appendChild(tr);
         } else {
+          const frag = document.createDocumentFragment();
           runs.forEach((run) => {
             const tr = document.createElement("tr");
             const td1 = document.createElement("td");
@@ -2101,17 +2200,33 @@
             });
             td5.append(document.createTextNode(`${run.executed_at_utc} `), btn);
             tr.append(td1, td2, td3, td4, td5);
-            agHistoryTbody.appendChild(tr);
+            frag.appendChild(tr);
           });
+          agHistoryTbody.appendChild(frag);
         }
+        agentsDirty = false;
       }
-    } catch (_err) {
-      // Ignore transient errors
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
     }
   }
 
   if (agentRefreshBtn) {
     agentRefreshBtn.addEventListener("click", loadAgentCommandCentre);
+  }
+  if (agPrevBtn) {
+    agPrevBtn.addEventListener("click", () => {
+      if (agentsHistoryPage > 1) {
+        agentsHistoryPage -= 1;
+        loadAgentCommandCentre();
+      }
+    });
+  }
+  if (agNextBtn) {
+    agNextBtn.addEventListener("click", () => {
+      agentsHistoryPage += 1;
+      loadAgentCommandCentre();
+    });
   }
 
   if (agentRunBtn) {
@@ -2145,6 +2260,8 @@
         renderAgentAssessment(data);
         markDemoStep("agents");
         markDemoStep("priority");
+        agentsDirty = true;
+        agentsHistoryPage = 1;
         agentPipelineStatus.textContent =
           `Pipeline completed (${data.run_id}). Priority: ${data.priority_assessment.priority_score}/100.`;
         agentPipelineStatus.className = "status-banner is-success";
@@ -2189,6 +2306,7 @@
         agVerifyStatusBanner.textContent =
           `Record ${recordId} updated to '${data.record.verification_status}'. Click 'Run 5-Agent Assessment' to recompute priority score.`;
         agVerifyStatusBanner.className = "status-banner is-success";
+        invalidateCachedViews();
         await loadAgentCommandCentre();
       } catch (_err) {
         agVerifyStatusBanner.textContent = "Network error while updating verification status.";

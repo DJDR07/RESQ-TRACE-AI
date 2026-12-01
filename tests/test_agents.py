@@ -261,3 +261,11 @@ def test_processing_history_export_and_error_handling(client) -> None:
         ).status_code
         == 400
     )
+
+    # Agent history pagination
+    test_client.post("/api/agents/assess", json={"record_id": r_prev["id"]})
+    hist_p1 = test_client.get("/api/agents/history?page=1&per_page=1").get_json()
+    assert len(hist_p1["runs"]) == 1
+    assert hist_p1["pagination"]["total_records"] == 2
+    assert hist_p1["pagination"]["has_next"] is True
+    assert test_client.get("/api/agents/history?per_page=999").status_code == 400
