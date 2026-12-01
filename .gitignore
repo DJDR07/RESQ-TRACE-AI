@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment & local secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Temporary uploads, SQLite databases & logs
+tmp/
+uploads/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Model weights & large datasets
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.bin
+*.h5
+*.ckpt
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1347 @@
+{% extends "base.html" %}
+
+{% block title %}{{ app_name }} · Disaster Intelligence Command{% endblock %}
+
+{% block body %}
+<div class="app-shell">
+  <aside id="sidebar-nav" class="sidebar" aria-label="Primary Command Sidebar">
+    <div class="brand-block">
+      <div class="brand-mark" aria-hidden="true">RT</div>
+      <div>
+        <p class="brand-title">{{ app_name }}</p>
+        <p class="brand-subtitle">Disaster Intelligence · v{{ app_version }}</p>
+      </div>
+    </div>
+
+    <nav class="sidebar-nav" aria-label="RESQ-TRACE AI Modules">
+      <p class="nav-group-label" id="nav-group-heading">Command Modules</p>
+      <ul class="nav-list" role="tablist" aria-labelledby="nav-group-heading" aria-orientation="vertical">
+        {% for mod in modules %}
+        <li class="nav-item" role="presentation">
+          <button
+            type="button"
+            id="tab-{{ mod.id }}"
+            class="nav-button{% if loop.first %} is-active{% endif %}"
+            role="tab"
+            aria-selected="{{ 'true' if loop.first else 'false' }}"
+            aria-controls="panel-{{ mod.id }}"
+            data-target-panel="panel-{{ mod.id }}"
+          >
+            <span class="nav-code" aria-hidden="true">{{ mod.short_code }}</span>
+            <span class="nav-text">
+              <span class="nav-label">{{ mod.label }}</span>
+              <span class="nav-meta">{{ mod.status }}</span>
+            </span>
+          </button>
+        </li>
+        {% endfor %}
+      </ul>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="health-widget" aria-live="polite">
+        <div class="health-row">
+          <span class="health-dot" id="sidebar-health-dot" aria-hidden="true"></span>
+          <span class="health-label">System Health:</span>
+          <strong id="sidebar-health-text">Checking...</strong>
+        </div>
+        <button type="button" id="refresh-health-btn" class="btn btn-ghost btn-sm">
+          Verify /health
+        </button>
+      </div>
+      <p class="sidebar-note">
+        Foundation Build · Simulated previews are explicitly badged.
+      </p>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button
+          type="button"
+          id="mobile-menu-btn"
+          class="btn btn-ghost mobile-menu-btn"
+          aria-expanded="false"
+          aria-controls="sidebar-nav"
+          aria-label="Toggle navigation sidebar"
+        >
+          Menu
+        </button>
+        <div>
+          <h1 class="page-title">Evidence-Driven Disaster Intelligence</h1>
+          <p class="page-subtitle">Emergency Response Command &amp; Secure Evidence Intake</p>
+        </div>
+      </div>
+
+      <div class="topbar-badges" aria-label="System Capability Status">
+        <span class="badge badge-operational">Upload Intake: Active</span>
+        <span class="badge badge-pending">AI Detection: Not Connected</span>
+      </div>
+    </header>
+
+    <main id="main-content" class="main-content" tabindex="-1">
+      <!-- 1. Mission Control -->
+      <section
+        id="panel-mission-control"
+        class="module-panel is-active"
+        role="tabpanel"
+        aria-labelledby="tab-mission-control"
+      >
+        <div class="panel-header">
+          <div>
+            <h2>Mission Control</h2>
+            <p class="panel-desc">Real-time system readiness and evidence staging overview.</p>
+          </div>
+          <button type="button" class="btn btn-amber" data-jump-panel="panel-ai-vision-lab">
+            Open AI Vision Lab
+          </button>
+        </div>
+
+        <div class="card-grid" aria-label="Operational System Metrics">
+          <article class="card">
+            <div class="card-top">
+              <h3>Health Endpoint</h3>
+              <span class="badge badge-operational">Live Check</span>
+            </div>
+            <p class="metric-value" id="mc-health-status">Checking...</p>
+            <p class="card-note" id="mc-health-detail">Querying /health endpoint for storage and Pillow readiness.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-top">
+              <h3>Evidence Intake</h3>
+              <span class="badge badge-operational">Operational</span>
+            </div>
+            <p class="metric-value">JPG / PNG · {{ max_upload_mb }} MB</p>
+            <p class="card-note">Binary validation via Pillow, random filenames, isolated temp storage.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-top">
+              <h3>AI Vision Engine</h3>
+              <span class="badge badge-pending">Detection Not Connected</span>
+            </div>
+            <p class="metric-value">Signal Metrics Active</p>
+            <p class="card-note">
+              Pixel signal analysis (brightness, contrast, sharpness, edges, dominant colors) is active.
+              Object/disaster detection model is not connected yet.
+            </p>
+          </article>
+        </div>
+
+        <section class="card walkthrough-card" aria-labelledby="walkthrough-heading">
+          <div class="card-top">
+            <div>
+              <h3 id="walkthrough-heading">Guided End-to-End Evaluation Walkthrough</h3>
+              <p class="card-note">
+                Execute each genuine workflow step below in sequence. Progress updates live as actions complete (no simulated history is preloaded).
+              </p>
+            </div>
+            <span class="badge badge-operational" id="demo-progress-badge">0 / 9 Completed</span>
+          </div>
+
+          <ol class="walkthrough-list" id="demo-walkthrough-list">
+            <li class="walkthrough-item" data-demo-step="upload">
+              <div class="walkthrough-info">
+                <strong>1. Upload disaster evidence</strong>
+                <span>Validate a JPG/PNG photo (≤ {{ max_upload_mb }} MB) with Pillow in AI Vision Lab.</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-upload">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-ai-vision-lab">Go to Vision Lab</button>
+              </div>
+            </li>
+            <li class="walkthrough-item" data-demo-step="analyze">
+              <div class="walkthrough-info">
+                <strong>2. Analyse the image</strong>
+                <span>Compute brightness, contrast, sharpness, edge density, and dominant colours.</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-analyze">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-ai-vision-lab">Analyse</button>
+              </div>
+            </li>
+            <li class="walkthrough-item" data-demo-step="location">
+              <div class="walkthrough-info">
+                <strong>3. Record a location</strong>
+                <span>Capture browser GNSS coordinates (or stage compatible NavIC receiver metadata).</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-location">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-geospatial-intelligence">Go to Map</button>
+              </div>
+            </li>
+            <li class="walkthrough-item" data-demo-step="observe">
+              <div class="walkthrough-info">
+                <strong>4. Submit an incident observation</strong>
+                <span>Record coordinates, source, and optionally attach your staged image.</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-observe">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-geospatial-intelligence">Submit Report</button>
+              </div>
+            </li>
+            <li class="walkthrough-item" data-demo-step="map">
+              <div class="walkthrough-info">
+                <strong>5. Display observation on the Odisha map</strong>
+                <span>Inspect district boundary, evidence layers, and marker source traceability.</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-map">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-geospatial-intelligence">View Map</button>
+              </div>
+            </li>
+            <li class="walkthrough-item" data-demo-step="memory">
+              <div class="walkthrough-info">
+                <strong>6. Retrieve Disaster Memory history</strong>
+                <span>Filter SQLite timeline, inspect proximity clusters, or compare two images.</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-memory">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-disaster-memory">Go to Memory</button>
+              </div>
+            </li>
+            <li class="walkthrough-item" data-demo-step="agents">
+              <div class="walkthrough-info">
+                <strong>7. Execute all five agents</strong>
+                <span>Run the explainable rule-based pipeline in Agent Command Centre.</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-agents">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-agent-command-centre">Go to Agents</button>
+              </div>
+            </li>
+            <li class="walkthrough-item" data-demo-step="priority">
+              <div class="walkthrough-info">
+                <strong>8. Inspect priority score &amp; recommendations</strong>
+                <span>Review scoring factors, missing information, and human verification controls.</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-priority">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-agent-command-centre">View Score</button>
+              </div>
+            </li>
+            <li class="walkthrough-item" data-demo-step="export">
+              <div class="walkthrough-info">
+                <strong>9. Export incident assessment report</strong>
+                <span>Download the traceable JSON or Markdown assessment report.</span>
+              </div>
+              <div class="walkthrough-actions">
+                <span class="badge badge-pending" id="step-badge-export">Pending</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-panel="panel-agent-command-centre">Export Report</button>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <section class="simulated-block" aria-labelledby="sim-overview-heading">
+          <div class="simulated-header">
+            <h3 id="sim-overview-heading">Operational Sector Preview</h3>
+            <span class="badge badge-simulated">SIMULATED DATA · NOT LIVE TELEMETRY</span>
+          </div>
+          <p class="card-note">
+            The rows below illustrate planned emergency-response feeds for upcoming phases and do not represent live incidents.
+          </p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <caption class="sr-only">Simulated emergency response sector readiness</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Sector Code</th>
+                  <th scope="col">Planned Capability</th>
+                  <th scope="col">Integration State</th>
+                  <th scope="col">Data Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>SEC-NORTH-01</td>
+                  <td>Flood &amp; Infrastructure Imagery Triage</td>
+                  <td>Intake Ready (Model Pending)</td>
+                  <td><span class="badge badge-simulated">Simulated Label</span></td>
+                </tr>
+                <tr>
+                  <td>SEC-COAST-02</td>
+                  <td>Odisha Coastal Pilot Mapping &amp; Routing</td>
+                  <td>Leaflet + OSRM Pilot Active</td>
+                  <td><span class="badge badge-simulated">Demo Markers Labeled</span></td>
+                </tr>
+                <tr>
+                  <td>SEC-METRO-03</td>
+                  <td>Rule-Based 5-Agent &amp; SQLite Memory Support</td>
+                  <td>Rule-Based Pipeline + SQLite Active</td>
+                  <td><span class="badge badge-simulated">Sector Row Sample Only</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <!-- 2. AI Vision Lab -->
+      <section
+        id="panel-ai-vision-lab"
+        class="module-panel"
+        role="tabpanel"
+        aria-labelledby="tab-ai-vision-lab"
+        hidden
+      >
+        <div class="panel-header">
+          <div>
+            <h2>AI Vision Lab</h2>
+            <p class="panel-desc">
+              Securely validate and preview disaster imagery (JPG/PNG, max {{ max_upload_mb }} MB).
+            </p>
+          </div>
+          <span class="badge badge-pending">Detection Model Not Connected</span>
+        </div>
+
+        <div class="vision-grid">
+          <article class="card">
+            <h3>Evidence Image Upload</h3>
+            <form id="upload-form" class="upload-form" novalidate>
+              <label for="evidence-file-input" class="file-label">
+                Select JPG or PNG evidence image (maximum {{ max_upload_mb }} MB)
+              </label>
+
+              <div
+                id="dropzone"
+                class="dropzone"
+                role="button"
+                tabindex="0"
+                aria-label="Drop a JPG or PNG image here, or press Enter to choose a file"
+              >
+                <p class="dropzone-title">Drop JPG / PNG image here or click to browse</p>
+                <p class="dropzone-hint">
+                  Verified server-side with Pillow · Random temporary filenames · No raw path exposure
+                </p>
+                <span id="selected-file-name" class="selected-file">No file selected</span>
+              </div>
+
+              <input
+                id="evidence-file-input"
+                name="image"
+                type="file"
+                accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                class="sr-only-input"
+                aria-describedby="upload-constraints"
+              >
+              <p id="upload-constraints" class="field-help">
+                Accepted formats: JPEG (.jpg, .jpeg) and PNG (.png). Maximum payload: {{ max_upload_mb }} MB.
+              </p>
+
+              <div class="form-actions">
+                <button type="submit" id="upload-submit-btn" class="btn btn-amber">
+                  Validate &amp; Stage Image
+                </button>
+                <button type="button" id="analyze-image-btn" class="btn btn-secondary" disabled>
+                  Analyse Image
+                </button>
+                <button type="button" id="clear-preview-btn" class="btn btn-ghost" disabled>
+                  Clear Preview
+                </button>
+              </div>
+            </form>
+
+            <div
+              id="upload-status"
+              class="status-banner"
+              role="status"
+              aria-live="polite"
+            >
+              Ready to validate JPG or PNG evidence imagery.
+            </div>
+          </article>
+
+          <article class="card preview-card" aria-labelledby="preview-heading">
+            <div class="card-top">
+              <h3 id="preview-heading">Evidence Preview &amp; Verification</h3>
+              <span class="badge badge-operational" id="preview-badge">Awaiting Image</span>
+            </div>
+
+            <div class="preview-frame" id="preview-frame">
+              <img
+                id="image-preview"
+                class="image-preview"
+                alt="Selected disaster evidence preview"
+                hidden
+              >
+              <p id="preview-placeholder" class="preview-placeholder">
+                Select an image to view client preview, then submit to run server-side Pillow verification.
+              </p>
+            </div>
+
+            <dl class="metadata-list" id="metadata-list" aria-label="Verified Image Metadata">
+              <div>
+                <dt>Format</dt>
+                <dd id="meta-format">—</dd>
+              </div>
+              <div>
+                <dt>Dimensions</dt>
+                <dd id="meta-dimensions">—</dd>
+              </div>
+              <div>
+                <dt>Size</dt>
+                <dd id="meta-size">—</dd>
+              </div>
+              <div>
+                <dt>Color Mode</dt>
+                <dd id="meta-mode">—</dd>
+              </div>
+              <div>
+                <dt>SHA-256 Prefix</dt>
+                <dd id="meta-hash">—</dd>
+              </div>
+              <div>
+                <dt>AI Analysis</dt>
+                <dd id="meta-ai">Model Not Connected</dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+
+        <section
+          id="analysis-results-section"
+          class="analysis-section"
+          aria-labelledby="analysis-heading"
+          aria-live="polite"
+          hidden
+        >
+          <div class="panel-header analysis-header">
+            <div>
+              <h3 id="analysis-heading">Image Evidence Analysis (Signal Metrics)</h3>
+              <p class="panel-desc">
+                Objective Pillow pixel measurements only. Review limitations before interpreting scene context.
+              </p>
+            </div>
+            <span class="badge badge-operational" id="analysis-badge">Metrics Ready</span>
+          </div>
+
+          <div class="notice-grid" role="region" aria-label="Analysis Scope and Verification Requirements">
+            <div class="notice-box notice-scope">
+              <h4>Measured Properties vs. Disaster Conclusions</h4>
+              <p id="notice-scope-text">
+                These metrics measure pixel luminance, focus sharpness, edge gradients, and color distribution only.
+                No object or damage detection model is connected: buildings, roads, floodwater, fire, or people have NOT been detected.
+              </p>
+            </div>
+            <div class="notice-box notice-warning" role="alert">
+              <h4>Human Verification Required</h4>
+              <p id="notice-human-text">
+                Human verification by trained emergency personnel is required before making any operational, triage, or dispatch decisions.
+              </p>
+            </div>
+          </div>
+
+          <div class="analysis-grid">
+            <article class="card metric-card">
+              <div class="card-top">
+                <h4>Dimensions &amp; Format</h4>
+                <span class="badge badge-operational" id="ana-format-badge">—</span>
+              </div>
+              <p class="metric-value" id="ana-dimensions-val">—</p>
+              <p class="metric-sub" id="ana-dimensions-sub">—</p>
+              <p class="metric-meaning" id="ana-dimensions-meaning"></p>
+              <p class="metric-limit" id="ana-dimensions-limit"></p>
+            </article>
+
+            <article class="card metric-card">
+              <div class="card-top">
+                <h4>Brightness Level</h4>
+                <span class="badge badge-pending" id="ana-brightness-badge">—</span>
+              </div>
+              <p class="metric-value" id="ana-brightness-val">—</p>
+              <meter id="ana-brightness-meter" class="metric-meter" min="0" max="100" value="0"></meter>
+              <p class="metric-sub" id="ana-brightness-sub">—</p>
+              <p class="metric-meaning" id="ana-brightness-meaning"></p>
+              <p class="metric-limit" id="ana-brightness-limit"></p>
+            </article>
+
+            <article class="card metric-card">
+              <div class="card-top">
+                <h4>Contrast</h4>
+                <span class="badge badge-pending" id="ana-contrast-badge">—</span>
+              </div>
+              <p class="metric-value" id="ana-contrast-val">—</p>
+              <meter id="ana-contrast-meter" class="metric-meter" min="0" max="100" value="0"></meter>
+              <p class="metric-sub" id="ana-contrast-sub">—</p>
+              <p class="metric-meaning" id="ana-contrast-meaning"></p>
+              <p class="metric-limit" id="ana-contrast-limit"></p>
+            </article>
+
+            <article class="card metric-card">
+              <div class="card-top">
+                <h4>Blur / Sharpness</h4>
+                <span class="badge badge-pending" id="ana-sharpness-badge">—</span>
+              </div>
+              <p class="metric-value" id="ana-sharpness-val">—</p>
+              <p class="metric-sub" id="ana-sharpness-sub">—</p>
+              <p class="metric-meaning" id="ana-sharpness-meaning"></p>
+              <p class="metric-limit" id="ana-sharpness-limit"></p>
+            </article>
+
+            <article class="card metric-card">
+              <div class="card-top">
+                <h4>Edge Density</h4>
+                <span class="badge badge-pending" id="ana-edge-badge">—</span>
+              </div>
+              <p class="metric-value" id="ana-edge-val">—</p>
+              <meter id="ana-edge-meter" class="metric-meter" min="0" max="100" value="0"></meter>
+              <p class="metric-sub" id="ana-edge-sub">—</p>
+              <p class="metric-meaning" id="ana-edge-meaning"></p>
+              <p class="metric-limit" id="ana-edge-limit"></p>
+            </article>
+
+            <article class="card metric-card">
+              <div class="card-top">
+                <h4>Dominant Colours</h4>
+                <span class="badge badge-operational">Palette Distribution</span>
+              </div>
+              <ul class="color-swatch-list" id="ana-colors-list" aria-label="Dominant image colors"></ul>
+              <p class="metric-meaning" id="ana-colors-meaning"></p>
+              <p class="metric-limit" id="ana-colors-limit"></p>
+            </article>
+          </div>
+        </section>
+      </section>
+
+      <!-- 3. Geospatial Intelligence -->
+      <section
+        id="panel-geospatial-intelligence"
+        class="module-panel"
+        role="tabpanel"
+        aria-labelledby="tab-geospatial-intelligence"
+        hidden
+      >
+        <div class="panel-header">
+          <div>
+            <h2>Odisha Geospatial Intelligence &amp; NavIC-Ready Location</h2>
+            <p class="panel-desc">
+              Pilot region: Odisha, India (Kendrapara &amp; Jagatsinghpur priority) · Cyclone &amp; flood assessment.
+            </p>
+          </div>
+          <div class="topbar-badges">
+            <span class="badge badge-operational">Leaflet + OSM Active</span>
+            <span class="badge badge-simulated" id="geo-boundary-badge">APPROXIMATE DEMO BOUNDARIES</span>
+            <span class="badge badge-simulated">Sample Markers: SIMULATED DEMONSTRATION DATA</span>
+          </div>
+        </div>
+
+        <div class="geo-layout">
+          <div class="geo-main-col">
+            <article class="card geo-map-card">
+              <div class="geo-toolbar">
+                <div class="geo-field">
+                  <label for="geo-district-select" class="file-label">Pilot District</label>
+                  <select id="geo-district-select" class="geo-select" aria-describedby="geo-district-hazard"></select>
+                </div>
+
+                <div class="geo-field">
+                  <label for="geo-facility-filter" class="file-label">Facility Filter</label>
+                  <select id="geo-facility-filter" class="geo-select">
+                    <option value="all">All Mapped / Sample Facilities</option>
+                    <option value="hospital_clinic">Hospitals &amp; Clinics</option>
+                    <option value="cyclone_shelter">Cyclone Shelters</option>
+                    <option value="emergency_service">Other Emergency Facilities</option>
+                  </select>
+                </div>
+
+                <div class="geo-field geo-toggle-wrap">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="geo-include-demo" checked>
+                    <span>Show SIMULATED DEMONSTRATION DATA markers</span>
+                  </label>
+                </div>
+              </div>
+
+              <p id="geo-district-hazard" class="card-note geo-district-note">
+                Loading Odisha district profile...
+              </p>
+
+              <div
+                id="odisha-map"
+                class="odisha-map"
+                role="application"
+                aria-label="Interactive Odisha Disaster Intelligence Map powered by Leaflet and OpenStreetMap"
+              ></div>
+
+              <div class="geo-map-footer">
+                <p id="geo-map-status" class="field-help" role="status" aria-live="polite">
+                  Click anywhere on the map to populate coordinates for incident or hazard reporting. Map data &copy; OpenStreetMap contributors.
+                </p>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-top">
+                <h3>Disaster Evidence Layers &amp; Verification Ledger</h3>
+                <span class="badge badge-pending" id="geo-evidence-count">0 items</span>
+              </div>
+
+              <fieldset class="layer-controls">
+                <legend class="nav-group-label">Toggle Map Layers</legend>
+                <div class="layer-chip-grid" id="geo-layer-toggles"></div>
+              </fieldset>
+
+              <div class="table-wrap">
+                <table class="data-table">
+                  <caption class="sr-only">Disaster evidence and demonstration markers for selected Odisha district</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">ID</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Title &amp; Coordinates</th>
+                      <th scope="col">Source &amp; Timestamp</th>
+                      <th scope="col">Verification</th>
+                    </tr>
+                  </thead>
+                  <tbody id="geo-evidence-tbody">
+                    <tr>
+                      <td colspan="5">Loading geospatial evidence...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+
+          <div class="geo-side-col">
+            <!-- NavIC-Ready Location Status -->
+            <article class="card">
+              <div class="card-top">
+                <h3>Location &amp; NavIC-Ready Receiver</h3>
+                <span class="badge badge-pending" id="loc-status-badge">Awaiting Permission</span>
+              </div>
+
+              <p class="card-note" id="loc-source-label">
+                Browser Geolocation requires explicit permission. Satellite constellation is not identified by browsers.
+              </p>
+
+              <div class="form-actions geo-actions">
+                <button type="button" id="geo-locate-btn" class="btn btn-amber">
+                  Use Browser Location (GNSS)
+                </button>
+              </div>
+
+              <dl class="metadata-list geo-meta-list" aria-label="Current Location Reading">
+                <div>
+                  <dt>Latitude</dt>
+                  <dd id="loc-lat">—</dd>
+                </div>
+                <div>
+                  <dt>Longitude</dt>
+                  <dd id="loc-lon">—</dd>
+                </div>
+                <div>
+                  <dt>Accuracy</dt>
+                  <dd id="loc-acc">—</dd>
+                </div>
+                <div>
+                  <dt>Timestamp</dt>
+                  <dd id="loc-time">—</dd>
+                </div>
+              </dl>
+
+              <details class="navic-details">
+                <summary>NavIC Hardware Receiver Input (Future Integration Interface)</summary>
+                <form id="navic-form" class="geo-form" novalidate>
+                  <p class="field-help">
+                    Submit genuine readings from a compatible NavIC/IRNSS receiver. Do not fabricate satellite readings.
+                  </p>
+                  <div class="geo-input-row">
+                    <label>
+                      <span>Receiver ID</span>
+                      <input type="text" id="navic-receiver-id" class="geo-input" placeholder="e.g. NAVIC-RX-01" maxlength="80">
+                    </label>
+                    <label>
+                      <span>Constellation (Optional)</span>
+                      <input type="text" id="navic-constellation" class="geo-input" placeholder="e.g. NavIC (if genuine)" maxlength="32">
+                    </label>
+                  </div>
+                  <div class="geo-input-row">
+                    <label>
+                      <span>Latitude</span>
+                      <input type="number" step="any" id="navic-lat" class="geo-input" placeholder="20.5000">
+                    </label>
+                    <label>
+                      <span>Longitude</span>
+                      <input type="number" step="any" id="navic-lon" class="geo-input" placeholder="86.4200">
+                    </label>
+                  </div>
+                  <button type="submit" class="btn btn-ghost btn-sm">Stage Receiver Reading</button>
+                </form>
+              </details>
+            </article>
+
+            <!-- OSRM Route Planning -->
+            <article class="card">
+              <div class="card-top">
+                <h3>OSRM Route Planner</h3>
+                <span class="badge badge-pending">Not Safety-Verified</span>
+              </div>
+
+              <form id="geo-route-form" class="geo-form" novalidate>
+                <label>
+                  <span>Origin (Incident / Device / District Point)</span>
+                  <select id="route-origin-select" class="geo-select"></select>
+                </label>
+                <label>
+                  <span>Destination (Facility / Target Point)</span>
+                  <select id="route-dest-select" class="geo-select"></select>
+                </label>
+                <div class="form-actions">
+                  <button type="submit" id="geo-route-btn" class="btn btn-amber">
+                    Calculate OSRM Route
+                  </button>
+                  <button type="button" id="geo-clear-route-btn" class="btn btn-ghost" disabled>
+                    Clear Route
+                  </button>
+                </div>
+              </form>
+
+              <div id="geo-route-result" class="route-result" hidden>
+                <dl class="metadata-list geo-meta-list">
+                  <div>
+                    <dt>Road Distance</dt>
+                    <dd id="route-distance">—</dd>
+                  </div>
+                  <div>
+                    <dt>Est. Travel Time</dt>
+                    <dd id="route-duration">—</dd>
+                  </div>
+                </dl>
+                <div class="notice-box notice-warning geo-route-warning" role="alert">
+                  <h4>Route Safety Disclaimer</h4>
+                  <p id="route-warning-text"></p>
+                  <p id="route-hazard-count" class="metric-limit"></p>
+                </div>
+              </div>
+              <div id="geo-route-status" class="status-banner" role="status" aria-live="polite">
+                Select an origin and destination to query OpenStreetMap OSRM routing.
+              </div>
+            </article>
+
+            <!-- Submit Incident / Road Hazard / Uploaded Evidence Pin -->
+            <article class="card">
+              <div class="card-top">
+                <h3>Record Field Report / Hazard</h3>
+                <span class="badge badge-pending">Marked Unverified</span>
+              </div>
+
+              <form id="geo-evidence-form" class="geo-form" novalidate>
+                <label>
+                  <span>Evidence Type</span>
+                  <select id="ev-type" class="geo-select" required>
+                    <option value="flood_observations">Flood Observation</option>
+                    <option value="cyclone_damage">Cyclone Damage Report</option>
+                    <option value="blocked_roads">Blocked-Road / Hazard Report</option>
+                    <option value="infrastructure_damage">Infrastructure Damage Observation</option>
+                    <option value="emergency_facilities">Emergency Facility Note</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Report Title</span>
+                  <input type="text" id="ev-title" class="geo-input" maxlength="120" placeholder="e.g. Waterlogging near river bridge" required>
+                </label>
+                <label>
+                  <span>Source (Required)</span>
+                  <input type="text" id="ev-source" class="geo-input" maxlength="120" placeholder="e.g. Field Responder / Citizen Report" required>
+                </label>
+                <div class="geo-input-row">
+                  <label>
+                    <span>Latitude</span>
+                    <input type="number" step="any" id="ev-lat" class="geo-input" placeholder="20.5000" required>
+                  </label>
+                  <label>
+                    <span>Longitude</span>
+                    <input type="number" step="any" id="ev-lon" class="geo-input" placeholder="86.4200" required>
+                  </label>
+                </div>
+                <label>
+                  <span>Notes / Road Condition Details</span>
+                  <textarea id="ev-desc" class="geo-input" rows="2" maxlength="500" placeholder="Optional details for human verification"></textarea>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="ev-link-image" disabled>
+                  <span id="ev-link-image-label">Link staged AI Vision Lab image (none staged)</span>
+                </label>
+                <button type="submit" class="btn btn-secondary">Submit Unverified Report</button>
+              </form>
+              <div id="geo-evidence-status" class="status-banner" role="status" aria-live="polite">
+                User-submitted reports are stored with source, timestamp, and unverified status.
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Agent Command Centre -->
+      <section
+        id="panel-agent-command-centre"
+        class="module-panel"
+        role="tabpanel"
+        aria-labelledby="tab-agent-command-centre"
+        hidden
+      >
+        <div class="panel-header">
+          <div>
+            <h2>Agent Command Centre</h2>
+            <p class="panel-desc">
+              Explainable rule-based multi-agent decision support for Odisha coastal operations (not autonomous AI).
+            </p>
+          </div>
+          <div class="topbar-badges">
+            <span class="badge badge-operational">Rule-Based Pipeline Active</span>
+            <span class="badge badge-pending">Not Autonomous AI</span>
+          </div>
+        </div>
+
+        <div class="notice-box notice-scope mem-deploy-notice" role="note">
+          <h3>Explainable Rule-Based Multi-Agent Decision Support (Not Autonomous AI)</h3>
+          <p>
+            The five modular Python agents execute deterministic rule-based checks over SQLite Disaster Memory, geospatial context, and Pillow image signal metrics. Unverified reports are never equated to confirmed emergencies, and no autonomous LLM or object-detection model is active.
+          </p>
+        </div>
+
+        <article class="card agent-control-bar">
+          <div class="agent-control-grid">
+            <label class="geo-field">
+              <span class="file-label">Select Evidence Record to Assess</span>
+              <select id="agent-record-select" class="geo-select">
+                <option value="">No evidence records persisted yet</option>
+              </select>
+            </label>
+            <label class="geo-field">
+              <span class="file-label">Proximity Window (m)</span>
+              <input type="number" id="agent-proximity-input" class="geo-input" min="10" max="50000" step="10" value="500">
+            </label>
+          </div>
+          <div class="form-actions agent-actions">
+            <button type="button" id="agent-run-btn" class="btn btn-amber">
+              Run 5-Agent Assessment
+            </button>
+            <button type="button" id="agent-refresh-btn" class="btn btn-ghost">
+              Refresh Records &amp; History
+            </button>
+            <button type="button" id="agent-export-json-btn" class="btn btn-secondary" disabled>
+              Export JSON Report
+            </button>
+            <button type="button" id="agent-export-md-btn" class="btn btn-ghost" disabled>
+              Export Markdown Report
+            </button>
+          </div>
+          <div id="agent-pipeline-status" class="status-banner" role="status" aria-live="polite">
+            Select a Disaster Memory record and click 'Run 5-Agent Assessment'.
+          </div>
+        </article>
+
+        <!-- Five Agent Status Cards -->
+        <div class="agent-cards-grid" aria-label="Five Agent Execution Status">
+          <article class="card agent-card">
+            <div class="card-top">
+              <h3>1. Evidence Intelligence</h3>
+              <span class="badge badge-pending" id="ag-status-evidence_intelligence">Standby</span>
+            </div>
+            <p class="metric-sub" id="ag-meta-evidence_intelligence">Rule-based intake &amp; completeness audit</p>
+            <p class="card-note" id="ag-summary-evidence_intelligence">Awaiting assessment run.</p>
+          </article>
+
+          <article class="card agent-card">
+            <div class="card-top">
+              <h3>2. Geographic Intelligence</h3>
+              <span class="badge badge-pending" id="ag-status-geographic_intelligence">Standby</span>
+            </div>
+            <p class="metric-sub" id="ag-meta-geographic_intelligence">Odisha district, nearby reports &amp; facilities</p>
+            <p class="card-note" id="ag-summary-geographic_intelligence">Awaiting assessment run.</p>
+          </article>
+
+          <article class="card agent-card">
+            <div class="card-top">
+              <h3>3. Image Analysis</h3>
+              <span class="badge badge-pending" id="ag-status-image_analysis">Standby</span>
+            </div>
+            <p class="metric-sub" id="ag-meta-image_analysis">Pillow signal metrics (no object detection)</p>
+            <p class="card-note" id="ag-summary-image_analysis">Awaiting assessment run.</p>
+          </article>
+
+          <article class="card agent-card">
+            <div class="card-top">
+              <h3>4. Disaster Memory</h3>
+              <span class="badge badge-pending" id="ag-status-disaster_memory">Standby</span>
+            </div>
+            <p class="metric-sub" id="ag-meta-disaster_memory">Location history &amp; change check</p>
+            <p class="card-note" id="ag-summary-disaster_memory">Awaiting assessment run.</p>
+          </article>
+
+          <article class="card agent-card">
+            <div class="card-top">
+              <h3>5. Response Planning</h3>
+              <span class="badge badge-pending" id="ag-status-response_planning">Standby</span>
+            </div>
+            <p class="metric-sub" id="ag-meta-response_planning">Transparent weighted priority &amp; actions</p>
+            <p class="card-note" id="ag-summary-response_planning">Awaiting assessment run.</p>
+          </article>
+        </div>
+
+        <div id="agent-results-panel" class="agent-results-panel" hidden>
+          <div class="geo-layout">
+            <div class="geo-main-col">
+              <!-- Incident Overview & Priority Assessment -->
+              <article class="card">
+                <div class="card-top">
+                  <h3>Incident Overview &amp; Priority Assessment</h3>
+                  <span class="badge badge-pending" id="ag-priority-badge">—</span>
+                </div>
+                <p class="metric-value" id="ag-priority-score">0 / 100</p>
+                <meter id="ag-priority-meter" class="metric-meter" min="0" max="100" value="0"></meter>
+                <p class="card-note" id="ag-overview-line">—</p>
+
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <caption class="sr-only">Priority score contributing factors</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Scoring Factor</th>
+                        <th scope="col">Weight</th>
+                        <th scope="col">Points</th>
+                        <th scope="col">Explanation</th>
+                      </tr>
+                    </thead>
+                    <tbody id="ag-factors-tbody"></tbody>
+                  </table>
+                </div>
+              </article>
+
+              <!-- Recommendations -->
+              <article class="card">
+                <div class="card-top">
+                  <h3>Explainable Recommendations</h3>
+                  <span class="badge badge-operational" id="ag-rec-count">0 actions</span>
+                </div>
+                <ul class="agent-rec-list" id="ag-rec-list"></ul>
+              </article>
+
+              <!-- Structured Agent Outputs -->
+              <article class="card">
+                <h3>Structured Agent Findings &amp; Traceability</h3>
+                <div class="agent-detail-grid" id="ag-structured-outputs"></div>
+              </article>
+            </div>
+
+            <div class="geo-side-col">
+              <!-- Human Verification Controls -->
+              <article class="card">
+                <div class="card-top">
+                  <h3>Human Verification Controls</h3>
+                  <span class="badge badge-pending" id="ag-verify-current">Unverified</span>
+                </div>
+                <p class="card-note">
+                  Only authorized human responders should mark an observation verified. Updating verification status persists to SQLite and updates priority scoring when re-assessed.
+                </p>
+                <form id="ag-verify-form" class="geo-form" novalidate>
+                  <label>
+                    <span>Reviewer Verification Note (Optional)</span>
+                    <input type="text" id="ag-verify-note" class="geo-input" maxlength="300" placeholder="e.g. Confirmed via Block Officer call">
+                  </label>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-verify-status="verified">Mark Verified</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-verify-status="unverified">Set Unverified</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-verify-status="flagged">Flag Recheck</button>
+                  </div>
+                </form>
+                <div id="ag-verify-status-banner" class="status-banner" role="status" aria-live="polite">
+                  No verification action taken yet in this view.
+                </div>
+              </article>
+
+              <!-- Missing Information & Confidence Limitations -->
+              <article class="card">
+                <h3>Missing Information &amp; Confidence Limitations</h3>
+                <h4 class="subhead">Missing Information</h4>
+                <ul class="mem-daily-list" id="ag-missing-list"></ul>
+                <h4 class="subhead">Confidence Limitations</h4>
+                <ul class="mem-daily-list" id="ag-limitations-list"></ul>
+              </article>
+
+              <!-- Evidence Source Traceability -->
+              <article class="card">
+                <h3>Evidence Source Traceability</h3>
+                <dl class="metadata-list" id="ag-trace-list">
+                  <div>
+                    <dt>Record ID</dt>
+                    <dd id="ag-trace-id">—</dd>
+                  </div>
+                  <div>
+                    <dt>Source</dt>
+                    <dd id="ag-trace-source">—</dd>
+                  </div>
+                  <div>
+                    <dt>Timestamp</dt>
+                    <dd id="ag-trace-time">—</dd>
+                  </div>
+                  <div>
+                    <dt>Nearby / Facilities</dt>
+                    <dd id="ag-trace-context">—</dd>
+                  </div>
+                </dl>
+              </article>
+            </div>
+          </div>
+        </div>
+
+        <!-- Processing History -->
+        <article class="card agent-history-card">
+          <div class="card-top">
+            <h3>Agent Processing History</h3>
+            <span class="badge badge-operational" id="ag-history-count">0 runs</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <caption class="sr-only">Persisted multi-agent assessment runs</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Run ID</th>
+                  <th scope="col">Record ID</th>
+                  <th scope="col">Score</th>
+                  <th scope="col">Priority Category</th>
+                  <th scope="col">Executed (UTC) &amp; Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ag-history-tbody">
+                <tr>
+                  <td colspan="5">No multi-agent runs executed yet.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- 5. Disaster Memory -->
+      <section
+        id="panel-disaster-memory"
+        class="module-panel"
+        role="tabpanel"
+        aria-labelledby="tab-disaster-memory"
+        hidden
+      >
+        <div class="panel-header">
+          <div>
+            <h2>Disaster Memory Engine</h2>
+            <p class="panel-desc">
+              Persistent SQLite evidence timeline, proximity-based location history, and preliminary image comparison for Odisha.
+            </p>
+          </div>
+          <div class="topbar-badges">
+            <span class="badge badge-operational">SQLite Memory Active</span>
+            <span class="badge badge-pending">Preliminary Comparisons · Human Verification Required</span>
+          </div>
+        </div>
+
+        <div class="notice-box notice-warning mem-deploy-notice" role="note">
+          <h3>Deployment Persistence Consideration</h3>
+          <p id="mem-deployment-notice">
+            SQLite data stored on Render's ephemeral filesystem may reset after restarts or redeployments. Set DISASTER_MEMORY_DB_PATH to persistent storage or migrate to managed PostgreSQL for durable production retention.
+          </p>
+        </div>
+
+        <div class="card-grid" aria-label="Disaster Memory Summary Metrics">
+          <article class="card">
+            <div class="card-top">
+              <h3>Total Evidence Records</h3>
+              <span class="badge badge-operational">SQLite</span>
+            </div>
+            <p class="metric-value" id="mem-total-count">0</p>
+            <p class="card-note">Real submitted records only (no fabricated historical entries).</p>
+          </article>
+
+          <article class="card">
+            <div class="card-top">
+              <h3>Verification Status</h3>
+              <span class="badge badge-pending">Audit Trail</span>
+            </div>
+            <p class="metric-value" id="mem-verified-summary">0 Verified · 0 Unverified</p>
+            <p class="card-note">All new user observations start unverified until responder confirmation.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-top">
+              <h3>Location Clusters</h3>
+              <span class="badge badge-operational" id="mem-proximity-badge">500 m radius</span>
+            </div>
+            <p class="metric-value" id="mem-clusters-count">0</p>
+            <p class="card-note">Grouped strictly by coordinate distance, never by district alone.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-top">
+              <h3>Observations Over Time</h3>
+              <span class="badge badge-operational">UTC Daily</span>
+            </div>
+            <ul class="mem-daily-list" id="mem-daily-series" aria-label="Daily observation counts">
+              <li>No observations recorded yet.</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="mem-toolbar card">
+          <div class="mem-filter-grid">
+            <label class="geo-field">
+              <span class="file-label">District Filter</span>
+              <select id="mem-district-filter" class="geo-select">
+                <option value="">All Odisha Pilot Districts</option>
+                <option value="kendrapara">Kendrapara (Priority)</option>
+                <option value="jagatsinghpur">Jagatsinghpur (Priority)</option>
+                <option value="balasore">Balasore</option>
+                <option value="bhadrak">Bhadrak</option>
+                <option value="puri">Puri</option>
+                <option value="ganjam">Ganjam</option>
+                <option value="khordha">Khordha</option>
+              </select>
+            </label>
+
+            <label class="geo-field">
+              <span class="file-label">Evidence Category</span>
+              <select id="mem-category-filter" class="geo-select">
+                <option value="">All Categories</option>
+                <option value="flood_observations">Flood Observations</option>
+                <option value="cyclone_damage">Cyclone Damage</option>
+                <option value="blocked_roads">Blocked Roads</option>
+                <option value="infrastructure_damage">Infrastructure Damage</option>
+                <option value="emergency_facilities">Emergency Facilities</option>
+              </select>
+            </label>
+
+            <label class="geo-field">
+              <span class="file-label">Chronological Order</span>
+              <select id="mem-sort-select" class="geo-select">
+                <option value="desc">Newest First</option>
+                <option value="asc">Oldest First</option>
+              </select>
+            </label>
+
+            <label class="geo-field">
+              <span class="file-label">Proximity Threshold (m)</span>
+              <input type="number" id="mem-proximity-input" class="geo-input" min="10" max="50000" step="10" value="500">
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="button" id="mem-refresh-btn" class="btn btn-amber btn-sm">Refresh Timeline</button>
+          </div>
+        </div>
+
+        <div class="geo-layout mem-layout">
+          <div class="geo-main-col">
+            <article class="card">
+              <div class="card-top">
+                <h3>Evidence Timeline</h3>
+                <span class="badge badge-operational" id="mem-timeline-badge">0 records</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <caption class="sr-only">Chronological disaster memory observations</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">ID</th>
+                      <th scope="col">District &amp; Coords</th>
+                      <th scope="col">Category &amp; Title</th>
+                      <th scope="col">Source &amp; Timestamp</th>
+                      <th scope="col">Status &amp; Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="mem-timeline-tbody">
+                    <tr>
+                      <td colspan="5">No evidence records persisted yet.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="card" id="mem-detail-card" hidden>
+              <div class="card-top">
+                <h3 id="mem-detail-title">Observation Detail</h3>
+                <span class="badge badge-pending" id="mem-detail-status">Unverified</span>
+              </div>
+              <p class="card-note" id="mem-detail-desc"></p>
+              <dl class="metadata-list mem-detail-meta">
+                <div>
+                  <dt>Record ID</dt>
+                  <dd id="mem-detail-id">—</dd>
+                </div>
+                <div>
+                  <dt>District &amp; Coordinates</dt>
+                  <dd id="mem-detail-coords">—</dd>
+                </div>
+                <div>
+                  <dt>Source</dt>
+                  <dd id="mem-detail-source">—</dd>
+                </div>
+                <div>
+                  <dt>Timestamp (UTC)</dt>
+                  <dd id="mem-detail-time">—</dd>
+                </div>
+              </dl>
+              <div class="preview-frame mem-detail-frame" id="mem-detail-image-wrap">
+                <img id="mem-detail-img" class="image-preview" alt="Evidence record linked image" hidden>
+                <p id="mem-detail-img-msg" class="preview-placeholder">No linked image for this observation.</p>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-top">
+                <h3>Location-Based Memory (Proximity Clusters)</h3>
+                <span class="badge badge-operational">Coordinate Clustering</span>
+              </div>
+              <p class="card-note">
+                Observations are grouped only when within the configured proximity distance. Distant coordinates in the same district remain separate.
+              </p>
+              <div id="mem-clusters-list" class="mem-clusters-list">
+                <p class="field-help">No location clusters yet.</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="geo-side-col">
+            <article class="card">
+              <div class="card-top">
+                <h3>Record Observation to Memory</h3>
+                <span class="badge badge-pending">SQLite Persist</span>
+              </div>
+              <form id="mem-create-form" class="geo-form" novalidate>
+                <label>
+                  <span>District</span>
+                  <select id="mem-new-district" class="geo-select" required>
+                    <option value="kendrapara">Kendrapara (Priority)</option>
+                    <option value="jagatsinghpur">Jagatsinghpur (Priority)</option>
+                    <option value="balasore">Balasore</option>
+                    <option value="bhadrak">Bhadrak</option>
+                    <option value="puri">Puri</option>
+                    <option value="ganjam">Ganjam</option>
+                    <option value="khordha">Khordha</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Category</span>
+                  <select id="mem-new-category" class="geo-select" required>
+                    <option value="flood_observations">Flood Observations</option>
+                    <option value="cyclone_damage">Cyclone Damage</option>
+                    <option value="blocked_roads">Blocked Roads</option>
+                    <option value="infrastructure_damage">Infrastructure Damage</option>
+                    <option value="emergency_facilities">Emergency Facilities</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Observation Title</span>
+                  <input type="text" id="mem-new-title" class="geo-input" maxlength="120" placeholder="e.g. Embankment water level check" required>
+                </label>
+                <label>
+                  <span>Source (Required)</span>
+                  <input type="text" id="mem-new-source" class="geo-input" maxlength="120" placeholder="e.g. Field Unit Alpha" required>
+                </label>
+                <div class="geo-input-row">
+                  <label>
+                    <span>Latitude</span>
+                    <input type="number" step="any" id="mem-new-lat" class="geo-input" value="20.5000" required>
+                  </label>
+                  <label>
+                    <span>Longitude</span>
+                    <input type="number" step="any" id="mem-new-lon" class="geo-input" value="86.4200" required>
+                  </label>
+                </div>
+                <label>
+                  <span>Timestamp (Optional UTC ISO-8601)</span>
+                  <input type="text" id="mem-new-time" class="geo-input" placeholder="Leave blank for current UTC">
+                </label>
+                <label>
+                  <span>Description</span>
+                  <textarea id="mem-new-desc" class="geo-input" rows="2" maxlength="500" placeholder="Factual observation notes"></textarea>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="mem-link-image" disabled>
+                  <span id="mem-link-image-label">Attach staged AI Vision Lab image (none staged)</span>
+                </label>
+                <button type="submit" class="btn btn-amber">Save Observation</button>
+              </form>
+              <div id="mem-create-status" class="status-banner" role="status" aria-live="polite">
+                Ready to record observation into SQLite Disaster Memory.
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-top">
+                <h3>Same-Location Image Comparison</h3>
+                <span class="badge badge-pending">Preliminary Only</span>
+              </div>
+              <p class="card-note">
+                Select two observations with linked images from the same proximity location to compare dimensions, timestamps, brightness, contrast, and basic pixel similarity.
+              </p>
+              <form id="mem-compare-form" class="geo-form" novalidate>
+                <label>
+                  <span>Baseline Observation (Image A)</span>
+                  <select id="mem-compare-a" class="geo-select"></select>
+                </label>
+                <label>
+                  <span>Comparison Observation (Image B)</span>
+                  <select id="mem-compare-b" class="geo-select"></select>
+                </label>
+                <button type="submit" id="mem-compare-btn" class="btn btn-secondary">
+                  Compare Selected Images
+                </button>
+              </form>
+              <div id="mem-compare-status" class="status-banner" role="status" aria-live="polite">
+                Select two nearby records with staged images to run comparison.
+              </div>
+
+              <div id="mem-compare-result" class="mem-compare-result" hidden>
+                <div class="notice-box notice-warning" role="alert">
+                  <h4>Preliminary Signal Comparison — Human Verification Required</h4>
+                  <p id="mem-compare-notice"></p>
+                </div>
+
+                <div class="mem-side-by-side">
+                  <figure class="mem-compare-pane">
+                    <figcaption id="mem-cmp-cap-a">Image A</figcaption>
+                    <img id="mem-cmp-img-a" class="image-preview" alt="Baseline evidence image A">
+                    <p class="metric-sub" id="mem-cmp-meta-a">—</p>
+                  </figure>
+                  <figure class="mem-compare-pane">
+                    <figcaption id="mem-cmp-cap-b">Image B</figcaption>
+                    <img id="mem-cmp-img-b" class="image-preview" alt="Comparison evidence image B">
+                    <p class="metric-sub" id="mem-cmp-meta-b">—</p>
+                  </figure>
+                </div>
+
+                <dl class="metadata-list">
+                  <div>
+                    <dt>Brightness Delta</dt>
+                    <dd id="mem-cmp-bright-delta">—</dd>
+                  </div>
+                  <div>
+                    <dt>Contrast Delta</dt>
+                    <dd id="mem-cmp-contrast-delta">—</dd>
+                  </div>
+                  <div>
+                    <dt>Pixel Similarity</dt>
+                    <dd id="mem-cmp-pixel-sim">—</dd>
+                  </div>
+                  <div>
+                    <dt>Histogram Similarity</dt>
+                    <dd id="mem-cmp-hist-sim">—</dd>
+                  </div>
+                </dl>
+                <p class="card-note" id="mem-cmp-note"></p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p>RESQ-TRACE AI · Evidence-Driven Disaster Intelligence · Foundation Release</p>
+    </footer>
+  </div>
+</div>
+{% endblock %}
